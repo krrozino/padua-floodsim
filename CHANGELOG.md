@@ -2,13 +2,21 @@
 
 Todas as mudanças relevantes do Pádua FloodSim serão registradas neste arquivo.
 
-## [Unreleased] — v0.2.0-academic (candidata — não publicada) — 2026-11-26
+## [Unreleased] — v0.3.0-academic (proposta)
 
-Consolidação na `main` dos PRs #41–#45, #48, #49, #54, #55 e #56, e entrega do módulo de histórico hidrológico e acervo de enchentes (**R02-E — #52**). Nenhuma tag, release publicada, depósito Zenodo ou deploy em produção foi executado nesta etapa.
+### Revisão científica do Histórico (#52)
+
+- Catálogo `2026.11.28-r02e.3` com boletins operacionais por data e vigência desconhecida, referências analíticas retrospectivas e evidência urbana separadas. Mantidos os picos e as classes dos 13 eventos.
+- Janela mesclada, suporte amostral nominal e sequência inferida distinguem as métricas do manifesto. A comparação deixa a diferença de duração contínua indisponível sem comprovação nos dois eventos.
+- Validação de calendário e fuso no Histórico, lacunas visíveis no hidrograma e replay bloqueado sem série autorizada. Associação histórica ao mapa segue bloqueada sem continuidade vertical.
+
+### Entregas integradas após a v0.2.0-academic
+
+O Histórico e o mapa em foco foram integrados pela #60. A release anterior foi publicada separadamente no GitHub em `7e2c4e6`. [v0.2.0-academic](https://github.com/krrozino/padua-floodsim/releases/tag/v0.2.0-academic)
 
 ### Histórico hidrológico e acervo de enchentes (R02-E — #52)
 
-- **Domínio histórico desacoplado (`lib/history/contract.ts`, `normalize.ts`, `catalog.ts`, `analysis.ts`, `hydrograph.ts`, `controlPoints.ts` e `lib/history/data/*.json`):** cataloga 13 eventos verificados (2012–2026; 12 eventos pós-2020 reconciliados integralmente com `candidate_events.json`), separando **6 inundações urbanas documentadas** (4 com atos/relatórios institucionais primários e 2 via imprensa citando Defesa Civil) de **7 eventos hidrológicos elevados** (incluindo `HIST-2020-02-13` `408 cm`, `HIST-2020-02-28` `369 cm`, `HIST-2023-01-21` `337 cm`, `HIST-2025-12-17` `310,76 cm` e pulsos de Alerta de fev–mar/2026 `294,7 / 298 / 296 cm`), distinguindo agregados mensais/anuais de métricas por evento e decompondo durações em janela mesclada (`<= 72 h`), leituras acima do limiar, suporte amostral nominal (`n × 0,25 h`) e duração contínua comprovada (excluindo somas anuais de comparações).
+- **Domínio histórico desacoplado (`lib/history/contract.ts`, `normalize.ts`, `catalog.ts`, `analysis.ts`, `hydrograph.ts`, `controlPoints.ts` e `lib/history/data/*.json`):** cataloga 13 eventos verificados (2012–2026; 12 eventos de 2020 em diante reconciliados integralmente com `candidate_events.json`), separando **6 inundações urbanas documentadas** (4 com atos/relatórios institucionais primários e 2 via imprensa citando Defesa Civil) de **7 eventos hidrológicos elevados** (incluindo `HIST-2020-02-13` `408 cm`, `HIST-2020-02-28` `369 cm`, `HIST-2023-01-21` `337 cm`, `HIST-2025-12-17` `310,76 cm` e pulsos de Alerta de fev–mar/2026 `294,7 / 298 / 296 cm`), distinguindo agregados mensais/anuais de métricas por evento e decompondo durações em janela mesclada (`<= 72 h`), leituras acima do limiar, suporte amostral nominal (`n × 0,25 h`) e sequência amostral inferida (excluindo somas anuais de comparações).
 - **Módulo público `Histórico` (`components/history/`):** linha do tempo filtrável por ano, estação com medição verificada e classe documental; painel detalhado com timestamps originais, notas de fuso/horário de verão (`BRST UTC−2` em jan/2012 e comprovação documental de `GMT = UTC+0` via Decreto nº `025/2026`), divergências (`428` vs. `431 cm` em jan/2023; apagão INEA `01–18/01/2023`; flatlines de Barra do Braúna), comparação controlada na mesma estação e acervo documental/fotográfico com SHA-256 e links externos para imagens de terceiros.
 - **Continuidade vertical, mapa histórico e pontos de controle (`resolveHistoricalMapAssociation`, `HISTORICAL_CONTROL_POINTS`):** exige evidência específica de continuidade do zero da régua por período (`datumContinuityVerified = false` em todos os eventos 2012–2026 até confirmação de histórico de nivelamento de RNs), mantendo a associação histórica bloqueada com mensagem generalizada e oferecendo apenas exploração independente de cenários SGB (`300–550 cm`) sem equivalência histórica confirmada; estrutura 10 pontos de controle com 6 travas científicas (fronteira `±0,5 m` indeterminada, `0` pares utilizáveis coordenada+estado atualmente, zero métricas de desempenho espacial publicadas) e motor de hidrogramas/replay com preservação de lacunas (`BLOCKED_LOCAL_DATA`; ver [`docs/research/HISTORICAL_FLOOD_CATALOG.md`](docs/research/HISTORICAL_FLOOD_CATALOG.md)).
 
@@ -18,6 +26,10 @@ Consolidação na `main` dos PRs #41–#45, #48, #49, #54, #55 e #56, e entrega 
 - **Catálogo de snapshot e verificação de divergência de área (`lib/sgb/areaCatalog.ts`):** cataloga as 11 áreas derivadas validadas em `2026-11-25` com hashes SHA-256 (`docs/research/SGB_AREA_VALIDATION_2026-11-25.md`), alimentando o gráfico interativo das 11 cotas (`components/dashboard/ScenarioAreaChart.tsx`) sem disparar 11 requisições ao SGB na abertura e exibindo alerta explícito de divergência de área em relação ao catálogo frente à geometria consultada (com nota explícita de que áreas equivalentes não comprovam geometrias idênticas).
 - **Interface de comparação (`FloodDashboard.tsx`, `FloodMap.tsx`, `ScenarioComparisonCard.tsx`):** alternância entre *Cenário único* e *Comparar cenários*, seleção independente de Cota A e Cota B (`Cota de referência SGB — Pádua II (58790002)`), inversão A ⇄ B, visualização simultânea das três regiões topológicas com legenda dedicada, diferença absoluta em hectares e percentual, e tabela de *Dados e fontes* enriquecida com a área derivada do snapshot. Limitação registrada para melhoria futura: a sobreposição topológica executa na thread principal do navegador (~1,3–3,1 s em camadas SGB completas), podendo causar pausa perceptível em dispositivos modestos (migração para Web Worker fora do escopo da R02-C).
 - **Verificação cartográfica de `COTA_300cm` (#7, #9):** confirmado que o payload SGB `MapServer/3` (SHA-256 `100cd53b4ca6be2abf33fbefd9c0701c6765cc3bd609dead7e82cf3442be394f`, `755.946` bytes, `18.085` vértices) é transmitido e renderizado integralmente sem suavização, deslocamento ou recorte artificial; limites oficiais preservados intactos.
+
+## [v0.2.0-academic] — publicada no GitHub
+
+A tag `v0.2.0-academic` aponta para `7e2c4e6`. [Release publicada](https://github.com/krrozino/padua-floodsim/releases/tag/v0.2.0-academic) · [Notas da versão](docs/releases/v0.2.0-academic.md)
 
 ### Segurança e Quality Gate (#38)
 

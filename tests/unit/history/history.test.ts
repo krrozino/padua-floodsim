@@ -37,6 +37,45 @@ import {
 } from "../../../lib/history/normalize.ts";
 import type { PointModelCoverageDomain } from "../../../lib/sgb/location.ts";
 
+describe("Historical timestamp calendar and timezone validation", () => {
+  it("preserves invalid inputs without generating or implying a normalized date", () => {
+    const cases = [
+      ["2020-02-30T00:00Z", "UTC"],
+      ["2020-04-31 10:15 GMT", "GMT"],
+      ["2019-02-29 10:15", "BRT_UTC_MINUS_3"],
+      ["2020-13-01T00:00Z", "UTC"],
+      ["2020-00-01T00:00Z", "UTC"],
+      ["2020-02-00", "DATE_ONLY_BRT"],
+      ["2020-02-30", "DATE_ONLY_BRT"],
+      ["2020-02-29T24:00Z", "UTC"],
+      ["2020-02-29T23:60Z", "UTC"],
+      ["2020-02-29T23:59:60Z", "UTC"],
+      ["2020-2-29T00:00Z", "UTC"],
+      ["2020-02-29T03:00Z", "BRT_UTC_MINUS_3"],
+      ["2020-02-29 03:00 GMT", "BRT_UTC_MINUS_3"],
+      ["2012-02-30 10:15", "LOCAL_AMBIGUOUS_BRST_OR_BRT"],
+    ] as const;
+    for (const [raw, timezone] of cases) {
+      const timestamp = buildHistoricalTimestamp(raw, timezone);
+      assert.equal(timestamp.utcIso, null, raw);
+      assert.equal(timestamp.originalTimestamp, raw);
+      assert.equal(timestamp.displayBrt, raw);
+    }
+  });
+
+  it("converts valid leap dates and preserves a 2012 timestamp with ambiguous offset", () => {
+    assert.equal(buildHistoricalTimestamp("2020-02-29T01:15Z", "UTC").displayBrt, "28/02/2020 22:15 BRT (UTC−3)");
+    assert.equal(buildHistoricalTimestamp("2000-02-29 01:15 GMT", "GMT").utcIso, "2000-02-29T01:15:00Z");
+    assert.equal(buildHistoricalTimestamp("2020-02-29 23:15", "BRT_UTC_MINUS_3").utcIso, "2020-03-01T02:15:00Z");
+    const raw = " 2012-01-04 07:00 ";
+    const ambiguous = buildHistoricalTimestamp(raw, "LOCAL_AMBIGUOUS_BRST_OR_BRT");
+    assert.equal(ambiguous.originalTimestamp, raw);
+    assert.equal(ambiguous.utcIso, null);
+    assert.equal(ambiguous.hasDstAmbiguity, true);
+    assert.match(ambiguous.displayBrt, /BRST/);
+  });
+});
+
 describe("R02-E Historical flood catalog, manifest reconciliation, and provenance", () => {
   it("maintains strict independence across all 5 stations and validates SGB crosswalk only on RHN 58790002", () => {
     assert.equal(HISTORICAL_STATION_REGISTRY.length, 5);
@@ -117,19 +156,24 @@ describe("R02-E Historical flood catalog, manifest reconciliation, and provenanc
       const expectedUnaccounted = expectedSlots - m.readings_above_threshold;
       assert.equal(singleDur.unaccountedSlotsInWindow, expectedUnaccounted);
 
-      if (expectedUnaccounted === 0) {
-        assert.equal(
-          singleDur.provenContinuousHours,
-          m.duration_above_threshold_hours,
-        );
-        assert.equal(singleDur.includesMergedGapsOrRecessions, false);
-        assert.equal(rhn.coveragePct, 100);
-      } else {
-        assert.equal(singleDur.provenContinuousHours, null);
-        assert.equal(singleDur.includesMergedGapsOrRecessions, true);
-        assert.equal(rhn.coveragePct, null);
-      }
+      assert.equal(singleDur.includesMergedGapsOrRecessions, expectedUnaccounted > 0);
+      assert.equal(
+        singleDur.inferredConsecutiveSampleSpanHours,
+        expectedUnaccounted === 0 ? m.duration_above_threshold_hours : null,
+      );
+      assert.equal(singleDur.provenContinuousHours, null);
+      assert.equal(rhn.coveragePct, null);
     }
+  });
+
+  it("keeps the prior INEA duration as a documentary attribution pending reconciliation", () => {
+    const event = getHistoricalEventById("HIST-2026-02-25")!;
+    const inea = event.stationObservations.find((obs) => obs.stationId === "INEA-213042120")!;
+    const [duration] = inea.thresholdDurations;
+    assert.equal(duration.documentaryDurationHours, 38.5);
+    assert.equal(duration.provenContinuousHours, null);
+    assert.equal(duration.mergedWindowSpanHours, null);
+    assert.match(duration.note ?? "", /62,5 h/);
   });
 
   it("separates documented urban floods, documentary basis tiers, press vs audit kinds, and monthly/annual aggregates", () => {
@@ -207,6 +251,42 @@ describe("R02-E Historical flood catalog, manifest reconciliation, and provenanc
     )!.stationObservations.find((o) => o.stationId === "RHN-58790002")!;
     assert.equal(jan2022Rhn.peakDischargeM3s, null);
     assert.match(jan2022Rhn.dischargeNote ?? "", /1199,7 m³\/s/);
+  });
+
+  it("separates 2020 catalog peaks and documentary impact from dated operational references", () => {
+    const cases = [
+      ["HIST-2020-01-25", 398.5, "documented_urban_flood", [["2020-01-25", 500], ["2020-01-27", 500], ["2020-02-04", 500]]],
+      ["HIST-2020-02-13", 408, "elevated_hydrological_event", [["2020-02-14", 500]]],
+      ["HIST-2020-02-28", 369, "elevated_hydrological_event", [["2020-03-02", 400]]],
+    ] as const;
+
+    for (const [id, peak, classification, expected] of cases) {
+      const event = getHistoricalEventById(id)!;
+      const obs = event.stationObservations.find((o) => o.stationId === "RHN-58790002")!;
+      assert.equal(obs.peakStageCm, peak);
+      assert.equal(event.classification, classification);
+      assert.equal(Boolean(event.urbanImpactSummary), classification === "documented_urban_flood");
+      assert.doesNotMatch(event.classificationRationale, /[Ss]uperou a cota de inundação|[Uu]ltrapassou a cota de inundação/);
+      const references = obs.operationalThresholdReferences ?? [];
+      assert.deepEqual(references.map((ref) => [ref.publicationDate, ref.stageCm]), expected);
+      for (const ref of references) {
+        assert.equal(ref.validity, "unknown");
+        assert.equal(ref.verification, "reported_in_project_review");
+        assert.match(ref.sourceUrl, /^https:\/\/www\.sgb\.gov\.br\//);
+      }
+      assert.equal(resolveHistoricalMapAssociation(event).status, "blocked");
+    }
+  });
+
+  it("infers sample cadence for March 2020 without claiming continuous river behavior", () => {
+    const event = getHistoricalEventById("HIST-2020-02-28")!;
+    const [duration] = event.stationObservations[0].thresholdDurations;
+    assert.equal(duration.mergedWindowSpanHours, 212);
+    assert.equal(duration.readingsAboveCount, 849);
+    assert.equal(duration.nominalSampleSupportHours, 212.25);
+    assert.equal(duration.inferredConsecutiveSampleSpanHours, 212);
+    assert.equal(duration.provenContinuousHours, null);
+    assert.equal(event.stationObservations[0].coveragePct, null);
   });
 
   it("audits EVT-20221231-27 (HIST-2023-01-08) duration decomposition (370.75 h window, 1162 readings, 290.5 h support), 428 vs 431 cm divergence, INEA outage, and Braúna flatline", () => {
@@ -317,13 +397,12 @@ describe("R02-E Filtering, chronological ordering, and duration-safe comparison"
     );
   });
 
-  it("never compares annual/seasonal sums or merged windows as proven continuous durations, while computing delta when both events are contiguous", () => {
+  it("never substitutes annual totals, merged windows, or inferred sample spans for proven duration", () => {
     const ev2022 = getHistoricalEventById("HIST-2022-01-08")!;
     const ev2026 = getHistoricalEventById("HIST-2026-02-25")!;
     const ev2023 = getHistoricalEventById("HIST-2023-01-08")!;
     const ev2025Dec = getHistoricalEventById("HIST-2025-12-17")!;
 
-    // 2022-01 (153.75 h proven) vs 2026-02 (merged window 111.5 h, proven = null) -> deltaProvenDurationHours MUST be null!
     const sgbMergedCmp = compareHistoricalEventsOnStation(
       ev2022,
       ev2026,
@@ -332,20 +411,23 @@ describe("R02-E Filtering, chronological ordering, and duration-safe comparison"
     assert.equal(sgbMergedCmp.status, "compatible");
     assert.equal(sgbMergedCmp.deltaPeakCm, -11); // 412 - 423
     assert.equal(sgbMergedCmp.deltaRainMm, -107.4); // 61.0 - 168.4
-    assert.equal(sgbMergedCmp.provenDurationAHours, 153.75);
+    assert.equal(sgbMergedCmp.inferredSampleSpanAHours, 153.75);
+    assert.equal(sgbMergedCmp.inferredSampleSpanBHours, null);
+    assert.equal(sgbMergedCmp.provenDurationAHours, null);
     assert.equal(sgbMergedCmp.provenDurationBHours, null);
     assert.equal(sgbMergedCmp.deltaProvenDurationHours, null);
     assert.equal(sgbMergedCmp.nominalSupportAHours, 154);
     assert.equal(sgbMergedCmp.nominalSupportBHours, 110.75);
 
-    // 2022-01 (153.75 h proven) vs 2025-12 (39.75 h proven) -> both 100% contiguous, delta = -114 h
     const bothContiguousCmp = compareHistoricalEventsOnStation(
       ev2022,
       ev2025Dec,
       "RHN-58790002",
     );
     assert.equal(bothContiguousCmp.status, "compatible");
-    assert.equal(bothContiguousCmp.deltaProvenDurationHours, -114);
+    assert.equal(bothContiguousCmp.inferredSampleSpanAHours, 153.75);
+    assert.equal(bothContiguousCmp.inferredSampleSpanBHours, 39.75);
+    assert.equal(bothContiguousCmp.deltaProvenDurationHours, null);
 
     // Synthetic check: two events that ONLY carry multi_event_or_annual_aggregate durations (246 h vs 188 h) must NEVER be compared!
     const onlyAnnualA: HistoricalFloodEvent = {
@@ -384,6 +466,7 @@ describe("R02-E Filtering, chronological ordering, and duration-safe comparison"
     assert.equal(annualRejected.status, "compatible");
     assert.equal(annualRejected.sharedThresholdLabel, null);
     assert.equal(annualRejected.deltaProvenDurationHours, null);
+    assert.equal(annualRejected.inferredSampleSpanAHours, null);
 
     // Cross-station & outage/flatline still fail closed
     assert.equal(
@@ -495,6 +578,71 @@ describe("R02-E Vertical continuity & historical map association rules (Section 
 });
 
 describe("R02-E Hydrograph and replay engine (Section 6)", () => {
+  it("rejects ambiguous and impossible series timestamps", () => {
+    for (const timestampUtc of ["2020-02-30T00:00:00Z", "2020-02-29T00:00:00"]) {
+      const result = prepareHistoricalHydrograph({
+        stationId: "RHN-58790002",
+        seriesAvailability: "available_authorized",
+        rawPoints: [{ timestampUtc, stageCm: 300 }],
+      });
+      assert.equal(result.status, "unavailable");
+      assert.equal(result.reasonCode, "invalid_timestamps_or_station");
+    }
+  });
+
+  it("keeps a single missing slot visible and exposes only retrospective chart lines", () => {
+    const prepared = prepareHistoricalHydrograph({
+      stationId: "RHN-58790002",
+      seriesAvailability: "available_authorized",
+      rawPoints: [
+        { timestampUtc: "2020-02-28T10:30:00Z", stageCm: 301 },
+        { timestampUtc: "2020-02-28T10:00:00Z", stageCm: 300 },
+      ],
+    });
+    assert.equal(prepared.status, "ready");
+    assert.equal(prepared.gaps.length, 1);
+    assert.equal(prepared.segments.length, 2);
+    assert.equal(prepared.points[0].stageCm, 300);
+    assert.deepEqual(prepared.retrospectiveThresholds.map((ref) => ref.stageCm), [240, 275, 310]);
+    assert.ok(prepared.retrospectiveThresholds.every((ref) => ref.referenceDate === "2024"));
+  });
+
+  it("accepts explicit zero offsets in authorized UTC series", () => {
+    const prepared = prepareHistoricalHydrograph({
+      stationId: "RHN-58790002",
+      seriesAvailability: "available_authorized",
+      rawPoints: [
+        { timestampUtc: "2020-02-29T10:00:00+00:00", stageCm: 300 },
+        { timestampUtc: "2020-02-29T10:15:00Z", stageCm: 301 },
+      ],
+    });
+    assert.equal(prepared.status, "ready");
+    assert.equal(prepared.points[0].timestampUtc, "2020-02-29T10:00:00Z");
+  });
+
+  it("preserves an explicitly missing sample through a selected interval", () => {
+    const prepared = prepareHistoricalHydrograph({
+      stationId: "RHN-58790002",
+      seriesAvailability: "available_authorized",
+      rawPoints: [
+        { timestampUtc: "2020-02-28T10:00:00Z", stageCm: 299 },
+        { timestampUtc: "2020-02-28T10:15:00Z", stageCm: 300 },
+        { timestampUtc: "2020-02-28T10:20:00Z", stageCm: null },
+        { timestampUtc: "2020-02-28T10:30:00Z", stageCm: 301 },
+      ],
+    });
+    assert.equal(prepared.status, "ready");
+    assert.equal(prepared.gaps.length, 1);
+    const sliced = sliceHydrographInterval(
+      prepared,
+      Date.parse("2020-02-28T10:15:00Z"),
+      Date.parse("2020-02-28T10:30:00Z"),
+    );
+    assert.equal(sliced.status, "ready");
+    assert.equal(sliced.segments.length, 2);
+    assert.equal(sliced.gaps[0].afterPointIndex, 0);
+  });
+
   it("enforces BLOCKED_LOCAL_DATA / authorization gates and refuses fabricating curves from isolated peaks", () => {
     const blockedLocal = prepareHistoricalHydrograph({
       stationId: "RHN-58790002",

@@ -8,22 +8,20 @@ Plataforma acadêmica e reprodutível de **consulta hidrológica, pesquisa de pr
 
 ---
 
-## Estado atual do projeto — 25/11/2026
+## Estado atual do projeto — 28/11/2026
 
-O Pádua FloodSim distingue explicitamente o código integrado, a versão candidata à publicação acadêmica e a versão em produção:
-
-| Frente | Estado atual | Referência |
+| Frente | Estado | Referência |
 |---|---|---|
-| **A. Código integrado na `main` aprovada e publicada** | PRs #41–#45, #48, #49 (`v0.2.0-academic` candidata / Quality Gate), #54 (**R02-C**, comparação de cenários), #55 (**R02-F**, auditoria de bairros `BLOCKED_DATA_SOURCE`) e #56 (**R02-D**, consulta geográfica e 11 cotas) integrados na `main` (`68a97c8`). Módulo **R02-E (`#52`)** — *Histórico hidrológico e acervo de enchentes* — entregue na branch `feat/research-r02-flood-history`. | `main` (`68a97c8`) / `feat/research-r02-flood-history` |
-| **B. Versão candidata / tags acadêmicas** | **`v0.2.0-academic` (notas e `CITATION.cff` preparados)**; criação de tag/release e depósito Zenodo permanecem desacoplados do deploy contínuo. | [`docs/releases/v0.2.0-academic.md`](docs/releases/v0.2.0-academic.md) |
-| **C. Aplicação em produção** | **`padua-floodsim.vercel.app`** (deploy automático na Vercel mantido desabilitado em `vercel.json`: `"deploymentEnabled": false`; última tag acadêmica publicada: [v0.1.0-academic](https://github.com/krrozino/padua-floodsim/releases/tag/v0.1.0-academic) · DOI `10.5281/zenodo.22928810`). | `main` |
+| Código integrado | O Histórico e o mapa em foco chegaram à `main` pela #60. A #61 atualizou o plano editorial. A base da correção científica da #52 é `b207961`. | [Checkpoint #53](https://github.com/krrozino/padua-floodsim/issues/53#issuecomment-7242441848) |
+| Release acadêmica | `v0.2.0-academic` publicada no GitHub em `7e2c4e6`. A `v0.3.0-academic` é proposta e inclui a revisão científica do Histórico. | [Release v0.2.0-academic](https://github.com/krrozino/padua-floodsim/releases/tag/v0.2.0-academic) · [Changelog](CHANGELOG.md) |
+| Produção | O checkpoint registra a Vercel em `68a97c8`, anterior ao Histórico e ao mapa em foco. O deploy automático permanece desativado. | [Checkpoint #53](https://github.com/krrozino/padua-floodsim/issues/53#issuecomment-7242441848) |
 
 ---
 
 ## Funcionalidades implementadas
 
-- **Interface pública funcional em cinco módulos reais:** *Mapa e cenários*, *Histórico* (**R02-E / #52**), *Monitoramento*, *Dados e fontes* (com tabela interativa das 11 cotas oficiais SGB) e *Sobre e metodologia*, sem marcadores mockados de bairros, métricas fictícias ou controles sem funcionalidade.
-- **Histórico hidrológico e acervo de enchentes (R02-E / #52, `lib/history/` e `components/history/`):** catálogo determinístico de **13 eventos (2012–2026)** separando **6 inundações urbanas documentadas** de **7 eventos hidrológicos elevados**, com decomposição explícita entre janela mesclada (`<= 72 h`), suporte amostral nominal e duração contínua comprovada, comparação controlada na mesma estação, associação histórica ao mapa mantida bloqueada até comprovação de continuidade do zero da régua por período (oferecendo apenas exploração independente de cenários SGB `300–550 cm` sem equivalência histórica confirmada), motor de hidrogramas/replay com preservação de lacunas (`BLOCKED_LOCAL_DATA` na nuvem, sem fabricar curvas) e **10 pontos de controle** (`0` pares utilizáveis coordenada+estado atualmente; zero métricas de desempenho espacial publicadas; ver [`docs/research/HISTORICAL_FLOOD_CATALOG.md`](docs/research/HISTORICAL_FLOOD_CATALOG.md)).
+- **Interface implementada em cinco módulos:** *Mapa e cenários*, *Histórico* (**R02-E / #52**), *Monitoramento*, *Dados e fontes* (com tabela interativa das 11 cotas oficiais SGB) e *Sobre e metodologia*, sem marcadores mockados de bairros, métricas fictícias ou controles sem funcionalidade.
+- **Histórico hidrológico e acervo de enchentes (R02-E / #52, `lib/history/` e `components/history/`):** catálogo determinístico de **13 eventos (2012–2026)** separando **6 inundações urbanas documentadas** de **7 eventos hidrológicos elevados**, com referências analíticas retrospectivas separadas de boletins operacionais datados, e distinção entre janela mesclada, suporte amostral nominal e continuidade amostral inferida, comparação controlada na mesma estação, associação histórica ao mapa mantida bloqueada até comprovação de continuidade do zero da régua por período (oferecendo apenas exploração independente de cenários SGB `300–550 cm` sem equivalência histórica confirmada), motor de hidrogramas/replay com preservação de lacunas (`BLOCKED_LOCAL_DATA` na nuvem, sem fabricar curvas) e **10 pontos de controle** (`0` pares utilizáveis coordenada+estado atualmente; zero métricas de desempenho espacial publicadas; ver [`docs/research/HISTORICAL_FLOOD_CATALOG.md`](docs/research/HISTORICAL_FLOOD_CATALOG.md)).
 - **11 cenários oficiais de inundação SGB (`official_reference`):** polígonos oficiais publicados pelo Serviço Geológico do Brasil (2024) entre **3,00 m (300 cm)** e **5,50 m (550 cm)**, em intervalos de **25 cm**, referenciados à estação **Santo Antônio de Pádua II (`RHN 58790002`, zero `79,709 m`, datum `hgeoHNOR_IMBITUBA`)**.
 - **Primeira métrica espacial derivada (`derived`):** **Área da mancha selecionada** (`lib/sgb/area.ts`, método `wgs84-ellipsoidal-geodesic-union-v1`), calculada por aproximação numérica em latitude autálica no elipsoide WGS84 após união topológica (`polygon-clipping`), com subtração de anéis internos e **falha fechada estrita** para geometrias ou anéis inválidos. Validada de forma independente com `pyproj 3.8.0` / `shapely 2.2.0` nas 11 camadas reais SGB (diferença máxima `0,003 m²` / `< 0,000001%` vs. área geodésica exata de Karney WGS84; ver [`docs/research/SGB_AREA_VALIDATION_2026-11-25.md`](docs/research/SGB_AREA_VALIDATION_2026-11-25.md)).
 - **Comparação interativa de cenários SGB, consulta geográfica por ponto e curva cota × área (R02-C / #50 e R02-D / #51):** modo **Comparar cenários** (`lib/sgb/compare.ts`), consulta ponto × polígono e entre as 11 cotas sob demanda (`lib/sgb/location.ts`, `lib/sgb/crossStageQuery.ts`) e gráfico interativo das 11 cotas baseado no snapshot catalogado com hashes SHA-256 (`lib/sgb/areaCatalog.ts`, 0 requisições extras na abertura).
@@ -127,7 +125,7 @@ Os testes offline não dependem de acesso ao INEA nem comprovam validade de prev
 
 ## Documentação e evidências
 
-- [Notas da candidata `v0.2.0-academic`](docs/releases/v0.2.0-academic.md) e [Changelog](CHANGELOG.md)
+- [Notas de `v0.2.0-academic`](docs/releases/v0.2.0-academic.md) e [Changelog](CHANGELOG.md)
 - [Catálogo consolidado de pesquisa (25/11/2026)](docs/research/RESEARCH_CATALOG_2026-11-25.md)
 - [Catálogo histórico de enchentes e acervo documental (R02-E)](docs/research/HISTORICAL_FLOOD_CATALOG.md)
 - [Validação numérica independente das 11 áreas SGB](docs/research/SGB_AREA_VALIDATION_2026-11-25.md)
@@ -160,6 +158,6 @@ Consulte [`CITATION.cff`](CITATION.cff), [`NOTICE.md`](NOTICE.md), [`docs/AUTHOR
 
 - **DOI conceitual (todas as versões):** https://doi.org/10.5281/zenodo.22928809
 - **v0.1.0-academic (versão publicada anterior):** https://doi.org/10.5281/zenodo.22928810
-- **v0.2.0-academic (candidata):** DOI específico pendente de publicação autorizada e depósito no Zenodo.
+- **v0.2.0-academic (publicada no GitHub):** DOI específico pendente de depósito no Zenodo.
 
 O projeto permanece sem licença open source explícita para o código-fonte; dados e materiais de terceiros permanecem sujeitos às condições de suas instituições de origem.

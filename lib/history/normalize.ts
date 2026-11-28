@@ -5,9 +5,9 @@ import type {
 } from "./contract.ts";
 
 const ISO_UTC_REGEX =
-  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?Z$/;
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(?:Z|\+00:00)$/;
 const SPACE_DATE_TIME_REGEX =
-  /^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})(?::(\d{2}))?(?:\s+GMT)?$/;
+  /^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})(?::(\d{2}))?(\s+GMT)?$/;
 const DATE_ONLY_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function formatBrtDateTimeParts(
@@ -38,26 +38,45 @@ function convertUtcMsToFixedBrtLabel(utcMs: number): string {
   )} BRT (UTC−3)`;
 }
 
-function parseUtcMsFromGroups(match: RegExpExecArray): number {
-  return Date.UTC(
-    Number(match[1]),
-    Number(match[2]) - 1,
-    Number(match[3]),
-    Number(match[4]),
-    Number(match[5]),
-    match[6] ? Number(match[6]) : 0,
-  );
+function parseUtcMsFromGroups(
+  match: RegExpExecArray,
+  milliseconds = 0,
+): number | null {
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4] ?? 0);
+  const minute = Number(match[5] ?? 0);
+  const second = Number(match[6] ?? 0);
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  date.setUTCHours(hour, minute, second, milliseconds);
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day ||
+    date.getUTCHours() !== hour ||
+    date.getUTCMinutes() !== minute ||
+    date.getUTCSeconds() !== second
+  ) {
+    return null;
+  }
+  return date.getTime();
+}
+
+/** Parses an explicit UTC instant, rejecting calendar rollover and implicit offsets. */
+export function parseHistoricalUtcIso(raw: string): number | null {
+  const match = ISO_UTC_REGEX.exec(raw);
+  return match ? parseUtcMsFromGroups(match, Number((match[7] ?? "").padEnd(3, "0"))) : null;
 }
 
 function buildDateOnlyTimestamp(
   trimmed: string,
+  match: RegExpExecArray,
   hasExcelSerialRoundingNote: boolean,
   customNote?: string,
 ): HistoricalTimestampRecord {
-  const match = DATE_ONLY_REGEX.exec(trimmed);
-  const displayBrt = match
-    ? `${match[3]}/${match[2]}/${match[1]} (data diária, sem horário instantâneo publicado)`
-    : `${trimmed} (data diária)`;
+  const displayBrt = `${match[3]}/${match[2]}/${match[1]} (data diária, sem horário instantâneo publicado)`;
   return {
     originalTimestamp: trimmed,
     originalTimezone: "DATE_ONLY_BRT",
@@ -73,19 +92,17 @@ function buildDateOnlyTimestamp(
 
 function buildAmbiguousDstTimestamp(
   trimmed: string,
+  match: RegExpExecArray,
   hasExcelSerialRoundingNote: boolean,
   customNote?: string,
 ): HistoricalTimestampRecord {
-  const match = SPACE_DATE_TIME_REGEX.exec(trimmed);
-  const formattedLocal = match
-    ? formatBrtDateTimeParts(
-        Number(match[1]),
-        Number(match[2]),
-        Number(match[3]),
-        Number(match[4]),
-        Number(match[5]),
-      )
-    : trimmed;
+  const formattedLocal = formatBrtDateTimeParts(
+    Number(match[1]),
+    Number(match[2]),
+    Number(match[3]),
+    Number(match[4]),
+    Number(match[5]),
+  );
   return {
     originalTimestamp: trimmed,
     originalTimezone: "LOCAL_AMBIGUOUS_BRST_OR_BRT",
@@ -105,8 +122,10 @@ function buildFixedBrtTimestamp(
   customNote?: string,
 ): HistoricalTimestampRecord | null {
   const match = SPACE_DATE_TIME_REGEX.exec(trimmed);
-  if (!match) return null;
-  const utcMs = parseUtcMsFromGroups(match) + 3 * 60 * 60 * 1000;
+  if (!match || match[7]) return null;
+  const localMs = parseUtcMsFromGroups(match);
+  if (localMs === null) return null;
+  const utcMs = localMs + 3 * 60 * 60 * 1000;
   return {
     originalTimestamp: trimmed,
     originalTimezone: "BRT_UTC_MINUS_3",
@@ -132,9 +151,9 @@ function buildUtcOrGmtTimestamp(
   hasExcelSerialRoundingNote: boolean,
   customNote?: string,
 ): HistoricalTimestampRecord | null {
-  const isoMatch = ISO_UTC_REGEX.exec(trimmed);
-  if (isoMatch) {
-    const utcMs = parseUtcMsFromGroups(isoMatch);
+  const isoMs = parseHistoricalUtcIso(trimmed);
+  if (isoMs !== null) {
+    const utcMs = isoMs;
     return {
       originalTimestamp: trimmed,
       originalTimezone,
@@ -144,7 +163,7 @@ function buildUtcOrGmtTimestamp(
       hasExcelSerialRoundingNote,
       conversionNote:
         customNote ??
-        "Timestamp auditado em UTC; exibido em horário padrão de Brasília (UTC−3, sem horário de verão no período 2020–2026).",
+        "Timestamp auditado em UTC; exibido em UTC−3 fixo, sem aplicar regras locais de horário de verão.",
     };
   }
 
@@ -152,8 +171,10 @@ function buildUtcOrGmtTimestamp(
   if (!gmtMatch) return null;
 
   const utcMs = parseUtcMsFromGroups(gmtMatch);
-  const baseNote =
-    "Cabeçalho 'Data e Hora (GMT)' (UTC+0 confirmado por confronto cruzado com o Decreto Municipal nº 025/2026: 17:15 GMT = 14:15 BRT em 28/02/2026).";
+  if (utcMs === null) return null;
+  const baseNote = originalTimezone === "GMT"
+    ? "Cabeçalho 'Data e Hora (GMT)' (UTC+0 confirmado por confronto cruzado com o Decreto Municipal nº 025/2026: 17:15 GMT = 14:15 BRT em 28/02/2026)."
+    : "Timestamp em UTC, exibido no referencial UTC−3 fixo.";
   const roundingNote = hasExcelSerialRoundingNote
     ? " Inclui artefato de ponto flutuante de serial Excel (ex.: :29 em vez de :30), preservado literalmente."
     : "";
@@ -185,32 +206,34 @@ export function buildHistoricalTimestamp(
   const rounding = Boolean(options.hasExcelSerialRoundingNote);
 
   if (originalTimezone === "DATE_ONLY_BRT") {
-    return buildDateOnlyTimestamp(trimmed, rounding, options.customNote);
-  }
-  if (originalTimezone === "LOCAL_AMBIGUOUS_BRST_OR_BRT") {
-    return buildAmbiguousDstTimestamp(trimmed, rounding, options.customNote);
-  }
-  if (originalTimezone === "BRT_UTC_MINUS_3") {
+    const match = DATE_ONLY_REGEX.exec(trimmed);
+    if (match && parseUtcMsFromGroups(match) !== null) {
+      return buildDateOnlyTimestamp(trimmed, match, rounding, options.customNote);
+    }
+  } else if (originalTimezone === "LOCAL_AMBIGUOUS_BRST_OR_BRT") {
+    const match = SPACE_DATE_TIME_REGEX.exec(trimmed);
+    if (match && !match[7] && parseUtcMsFromGroups(match) !== null) {
+      return {
+        ...buildAmbiguousDstTimestamp(trimmed, match, rounding, options.customNote),
+        originalTimestamp,
+      };
+    }
+  } else if (originalTimezone === "BRT_UTC_MINUS_3") {
     const fixed = buildFixedBrtTimestamp(trimmed, rounding, options.customNote);
     if (fixed) return fixed;
+  } else {
+    const utcOrGmt = buildUtcOrGmtTimestamp(trimmed, originalTimezone, rounding, options.customNote);
+    if (utcOrGmt) return utcOrGmt;
   }
 
-  const utcOrGmt = buildUtcOrGmtTimestamp(
-    trimmed,
-    originalTimezone,
-    rounding,
-    options.customNote,
-  );
-  if (utcOrGmt) return utcOrGmt;
-
   return {
-    originalTimestamp: trimmed,
+    originalTimestamp,
     originalTimezone,
     utcIso: null,
-    displayBrt: trimmed,
+    displayBrt: originalTimestamp,
     hasDstAmbiguity: false,
     hasExcelSerialRoundingNote: rounding,
-    conversionNote: options.customNote ?? null,
+    conversionNote: "Data, horário ou formato incompatível com o fuso declarado. Registro original preservado sem conversão.",
   };
 }
 

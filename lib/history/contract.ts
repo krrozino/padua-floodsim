@@ -24,12 +24,22 @@ export type HistoricalStationId =
 
 export type StageDisplayUnit = "cm" | "m";
 
-export type StationThresholdDefinition = {
+export type RetrospectiveStationThreshold = {
   readonly id: string;
   readonly label: string;
   readonly stageCm: number;
   readonly nativeDisplayLabel: string;
+  readonly referenceDate: string;
   readonly source: string;
+};
+
+/** A publication documents a value on its own date, without establishing validity dates. */
+export type OperationalThresholdReference = {
+  readonly stageCm: number;
+  readonly publicationDate: string;
+  readonly sourceUrl: string;
+  readonly validity: "unknown";
+  readonly verification: "reported_in_project_review" | "verified_in_bulletin";
 };
 
 export type HistoricalStationReference = {
@@ -50,7 +60,7 @@ export type HistoricalStationReference = {
   readonly verticalDatumStatus: "confirmed" | "unconfirmed" | "not_applicable";
   readonly coordinatesWgs84: GeoPoint | null;
   readonly coordinateStatusNote: string;
-  readonly thresholds: readonly StationThresholdDefinition[];
+  readonly retrospectiveThresholds: readonly RetrospectiveStationThreshold[];
   readonly sgbCrosswalkValidated: boolean;
   readonly independenceConstraintNote: string;
   readonly historicalAuditStatus:
@@ -93,13 +103,10 @@ export type ThresholdDurationAggregationScope =
   | "multi_event_or_annual_aggregate";
 
 /**
- * Decomposes threshold-exceedance metrics so that:
- * 1. `mergedWindowSpanHours` (`end_utc - start_utc` with `merge_gap_hours <= 72 h` in `candidate_events.json`)
- *    is never conflated with continuous proven exceedance;
- * 2. `readingsAboveCount` and `nominalSampleSupportHours` (`n * cadenceHours`) are shown explicitly;
- * 3. `unaccountedSlotsInWindow` (`expectedSlotsInSpan - readingsAboveCount`) exposes sub-threshold recessions or gaps;
- * 4. `provenContinuousHours` is populated ONLY when continuous exceedance without internal gaps/recessions is proven;
- * 5. `multi_event_or_annual_aggregate` sums (e.g. annual hours >= 310 cm) are never compared as individual event durations.
+ * Keeps merged windows, nominal sample support and continuity evidence separate.
+ * Full nominal cadence inferred from metadata gives the span between the first
+ * and last samples. It does not resolve river behavior between measurements.
+ * Period totals are separate from event windows.
  */
 export type StationThresholdDuration = {
   readonly thresholdLabel: string;
@@ -109,7 +116,9 @@ export type StationThresholdDuration = {
   readonly readingsAboveCount: number | null;
   readonly nominalSampleSupportHours: number | null;
   readonly unaccountedSlotsInWindow: number | null;
+  readonly inferredConsecutiveSampleSpanHours: number | null;
   readonly provenContinuousHours: number | null;
+  readonly documentaryDurationHours?: number;
   readonly aggregateHoursReported: number | null;
   readonly includesMergedGapsOrRecessions: boolean;
   readonly sourceLabel: string;
@@ -155,6 +164,7 @@ export type StationEventObservation = {
   readonly accumulatedRainMm: number | null;
   readonly rainStationLabel: string | null;
   readonly rainWindowNote: string | null;
+  readonly operationalThresholdReferences?: readonly OperationalThresholdReference[];
   readonly thresholdDurations: readonly StationThresholdDuration[];
   /** Event-window coverage percentage ONLY (`null` when only monthly/annual aggregates exist). */
   readonly coveragePct: number | null;

@@ -498,6 +498,7 @@ Essa auditoria é candidata a **Work**, pois exige investigação multifuente e 
 
 Consolidado em [`docs/research/HISTORICAL_FLOOD_CATALOG.md`](research/HISTORICAL_FLOOD_CATALOG.md) e [`lib/history/catalog.ts`](../lib/history/catalog.ts), sem modificar os manifestos de `data/metadata/hydrology/`:
 
+- **Boletins operacionais SAH-Pomba de 2020–2021, RHN 58790002:** registros por data, com vigência desconhecida entre publicações. Valores de 500, 400 e 310 cm foram atribuídos a boletins na revisão da #52. A conferência direta dos seis PDFs ficou bloqueada pela rede da Cloud. Os limiares de 240, 275 e 310 cm dos relatórios de 2024 servem como referências retrospectivas no Histórico. [Cronologia e fontes](research/HISTORICAL_FLOOD_CATALOG.md#21-referências-operacionais-contemporâneas-da-régua-rhn-58790002)
 - **Relatórios Anuais SAH-Pomba (SGB/CPRM, RIGeo — `official_reference`, reprodução permitida com citação):**
   - *Relatório Anual SAH-Pomba 2024* (`doc/24903`, `2.012.533` B, `SHA-256: ccf4b2f01af2b3e9b6f60d66435ea9e8b320933b21d97002633d77981f5ba593`) — Tabela 5 das 10 maiores cheias em `58790002` desde 2001 (`450 cm` em `04/01/2012`, `428 cm` em `08/01/2023`, `425 cm` em `11/01/2022`, `407 cm` em `15/02/2020`);
   - *Relatório Anual SAH-Pomba 2023* (`doc/23915`, `2.670.914` B, `SHA-256: 74cb8ea42dc33e2539acddbc62320e3e22c193d58e7d8e5bbfc15338ff651561`) — `188 horas` acima de `310 cm` em 2022/2023;

@@ -164,6 +164,7 @@ Important parameters, model versions and data versions must be explicit and repr
 
 ## Research governance
 
+- The project ChatGPT and maintainer coordinate engineering. Assignments to Sauron recorded before 28/11/2026 are historical. Delegate specific tasks to available executors under the Research profile and keep local archive recovery separate from cloud code changes.
 - Notion is for meetings, ideas, reading notes and research management.
 - GitHub is the consolidated scientific/technical source of truth.
 - Material scientific decisions should be versioned.

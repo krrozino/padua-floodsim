@@ -2,8 +2,9 @@ import { getStationReferenceById } from "./catalog.ts";
 import type {
   HistoricalSeriesAvailability,
   HistoricalStationId,
-  StationThresholdDefinition,
+  RetrospectiveStationThreshold,
 } from "./contract.ts";
+import { parseHistoricalUtcIso } from "./normalize.ts";
 
 export type RawHydrographPoint = {
   readonly timestampUtc: string;
@@ -16,6 +17,7 @@ export type ValidatedHydrographPoint = {
   readonly index: number;
   readonly timestampUtc: string;
   readonly epochMs: number;
+  readonly followsMissingSample: boolean;
   readonly stageCm: number;
   readonly rainMm: number | null;
   readonly qualityFlag: "valid" | "adjusted" | "suspect";
@@ -48,7 +50,7 @@ export type PreparedHydrographResult =
       readonly maxPoint: ValidatedHydrographPoint;
       readonly totalRainMm: number | null;
       readonly hasCompatibleRainfall: boolean;
-      readonly stationThresholds: readonly StationThresholdDefinition[];
+      readonly retrospectiveThresholds: readonly RetrospectiveStationThreshold[];
       readonly startEpochMs: number;
       readonly endEpochMs: number;
     }
@@ -96,12 +98,16 @@ function isOmittableStagePoint(item: RawHydrographPoint): boolean {
 function parseValidPoints(
   rawPoints: readonly RawHydrographPoint[],
 ): readonly ValidatedHydrographPoint[] | null {
-  const parsed: Omit<ValidatedHydrographPoint, "index">[] = [];
+  const parsed: Omit<ValidatedHydrographPoint, "index" | "followsMissingSample">[] = [];
+  const missingEpochs: number[] = [];
 
   for (const item of rawPoints) {
-    const ms = Date.parse(item.timestampUtc);
-    if (!Number.isFinite(ms)) return null;
-    if (isOmittableStagePoint(item)) continue;
+    const ms = parseHistoricalUtcIso(item.timestampUtc);
+    if (ms === null) return null;
+    if (isOmittableStagePoint(item)) {
+      missingEpochs.push(ms);
+      continue;
+    }
 
     parsed.push({
       timestampUtc: new Date(ms).toISOString().replace(".000Z", "Z"),
@@ -117,7 +123,7 @@ function parseValidPoints(
 
   parsed.sort((a, b) => a.epochMs - b.epochMs);
 
-  const deduped: Omit<ValidatedHydrographPoint, "index">[] = [];
+  const deduped: typeof parsed = [];
   for (const pt of parsed) {
     const lastIdx = deduped.length - 1;
     if (lastIdx >= 0 && deduped[lastIdx].epochMs === pt.epochMs) {
@@ -127,7 +133,19 @@ function parseValidPoints(
     }
   }
 
-  return deduped.map((pt, index) => ({ ...pt, index }));
+  missingEpochs.sort((a, b) => a - b);
+  let nextMissing = 0;
+  return deduped.map((pt, index) => {
+    const previousEpoch = deduped[index - 1]?.epochMs ?? pt.epochMs;
+    while (nextMissing < missingEpochs.length && missingEpochs[nextMissing] <= previousEpoch) {
+      nextMissing += 1;
+    }
+    return {
+      ...pt,
+      index,
+      followsMissingSample: nextMissing < missingEpochs.length && missingEpochs[nextMissing] < pt.epochMs,
+    };
+  });
 }
 
 function checkAvailabilityGate(
@@ -176,7 +194,7 @@ function buildSegmentsAndGaps(
     const curr = validPoints[i];
     const dtMs = curr.epochMs - prev.epochMs;
 
-    if (dtMs > maxGapMs) {
+    if (curr.followsMissingSample || dtMs > maxGapMs) {
       segments.push({ segmentIndex: segments.length, points: currentBuffer });
       gaps.push({
         afterPointIndex: prev.index,
@@ -223,6 +241,12 @@ function summarizeExtremesAndRainfall(
   };
 }
 
+const INSUFFICIENT_POINTS: PreparedHydrographResult = {
+  status: "unavailable",
+  reasonCode: "insufficient_points_no_fabrication",
+  message: "Série insuficiente (< 2 medições válidas). O replay requer leituras subdiárias.",
+};
+
 /**
  * Prepares a verified time series for hydrograph visualization and temporal replay
  * (Section 6 — Hidrogramas e Replay).
@@ -231,7 +255,6 @@ export function prepareHistoricalHydrograph(input: {
   readonly stationId: HistoricalStationId;
   readonly seriesAvailability: HistoricalSeriesAvailability;
   readonly rawPoints: readonly RawHydrographPoint[];
-  readonly maxGapMultiplier?: number;
 }): PreparedHydrographResult {
   const gateError = checkAvailabilityGate(input.seriesAvailability);
   if (gateError) return gateError;
@@ -254,17 +277,10 @@ export function prepareHistoricalHydrograph(input: {
     };
   }
 
-  if (validPoints.length < 2) {
-    return {
-      status: "unavailable",
-      reasonCode: "insufficient_points_no_fabrication",
-      message:
-        "Série insuficiente (< 2 medições válidas). O Pádua FloodSim nunca fabrica curvas sintéticas a partir de picos isolados.",
-    };
-  }
+  if (validPoints.length < 2) return INSUFFICIENT_POINTS;
 
-  const multiplier = Math.max(input.maxGapMultiplier ?? 2, 1.5);
-  const maxGapThresholdMinutes = station.nominalCadenceMinutes * multiplier;
+  // Tolerate clock jitter without bridging a single missing nominal sample.
+  const maxGapThresholdMinutes = station.nominalCadenceMinutes * 1.5;
   const { segments, gaps } = buildSegmentsAndGaps(
     validPoints,
     maxGapThresholdMinutes * 60 * 1000,
@@ -282,7 +298,7 @@ export function prepareHistoricalHydrograph(input: {
     segments,
     gaps,
     ...summary,
-    stationThresholds: station.thresholds,
+    retrospectiveThresholds: station.retrospectiveThresholds,
     startEpochMs: validPoints[0].epochMs,
     endEpochMs: (validPoints.at(-1) ?? validPoints[0]).epochMs,
   };
@@ -308,22 +324,19 @@ export function sliceHydrographInterval(
       message: "Intervalo temporal selecionado é inválido.",
     };
   }
-  const subset = prepared.points
+  const points = prepared.points
     .filter((pt) => pt.epochMs >= startEpochMs && pt.epochMs <= endEpochMs)
-    .map((pt) => ({
-      timestampUtc: pt.timestampUtc,
-      stageCm: pt.stageCm,
-      rainMm: pt.rainMm,
-      qualityFlag: pt.qualityFlag,
-    }));
+    .map((point, index) => ({ ...point, index }));
+  if (points.length < 2) return INSUFFICIENT_POINTS;
 
-  return prepareHistoricalHydrograph({
-    stationId: prepared.stationId,
-    seriesAvailability: "available_authorized",
-    rawPoints: subset,
-    maxGapMultiplier:
-      prepared.maxGapThresholdMinutes / prepared.nominalCadenceMinutes,
-  });
+  return {
+    ...prepared,
+    ...buildSegmentsAndGaps(points, prepared.maxGapThresholdMinutes * 60_000),
+    ...summarizeExtremesAndRainfall(points),
+    points,
+    startEpochMs: points[0].epochMs,
+    endEpochMs: points[points.length - 1].epochMs,
+  };
 }
 
 export function createInitialReplayState(

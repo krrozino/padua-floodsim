@@ -139,6 +139,31 @@ test("Histórico module: timeline, filters, station independence, duration decom
   );
   await expect(detailPanel).toContainText("408 cm");
 
+  const bulletin = detailPanel.getByRole("link", { name: /14\/02\/2020.*500 cm/ });
+  await expect(bulletin).toHaveAttribute("href", /20200214_22-/);
+  await expect(detailPanel).toContainText("Vigência desconhecida");
+  await expect(detailPanel).toContainText("Limiares analíticos retrospectivos");
+  await expect(detailPanel).toContainText("Séries contínuas e replay interativo indisponíveis");
+  await expect(detailPanel.getByLabel("Cursor temporal do hidrograma")).toHaveCount(0);
+
+  await timelineCards.filter({ hasText: "HIST-2020-02-28" }).click();
+  const durations = detailPanel.locator(".history-durations-box").filter({
+    hasText: "Métricas acima dos limiares da própria estação",
+  });
+  await expect(durations.getByText("212 h", { exact: true })).toBeVisible();
+  await expect(durations).toContainText("sequência amostral inferida");
+  await expect(durations).toContainText("849 leituras");
+  await expect(durations).toContainText("212,25 h");
+  await expect(durations).toContainText("Duração contínua: não demonstrada");
+  await expect(detailPanel.getByRole("link", { name: /02\/03\/2020.*400 cm/ })).toBeVisible();
+
+  await page.locator("#history-filter-class").selectOption("documented_urban_flood");
+  await timelineCards.filter({ hasText: "HIST-2020-01-25" }).click();
+  await expect(detailPanel).toContainText("398,5 cm");
+  await expect(detailPanel.getByRole("link", { name: /25\/01\/2020.*500 cm/ })).toBeVisible();
+  await expect(detailPanel).toContainText("Reportagens regionais registram alagamentos");
+  expect(requestedLevels).toEqual([425]);
+
   // Event comparison tool: valid comparison on INEA (2022 vs 2026) and fail-closed on 2023 outage
   const cmpCard = page.locator(".history-comparison-card");
   await expect(cmpCard).toContainText("-11 cm");

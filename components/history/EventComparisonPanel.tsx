@@ -215,7 +215,7 @@ export function EventComparisonPanel({
                 <tr>
                   <td>
                     <strong>
-                      Duração contínua comprovada
+                      Duração contínua demonstrada
                       {comparison.sharedThresholdLabel
                         ? ` (${comparison.sharedThresholdLabel})`
                         : ""}
@@ -235,6 +235,14 @@ export function EventComparisonPanel({
                     )}
                   </td>
                 </tr>
+                {comparison.sharedThresholdLabel && (
+                  <tr>
+                    <td><strong>Intervalo da sequência amostral inferida</strong></td>
+                    <td>{formatDurationHours(comparison.inferredSampleSpanAHours)}</td>
+                    <td>{formatDurationHours(comparison.inferredSampleSpanBHours)}</td>
+                    <td>—</td>
+                  </tr>
+                )}
                 <tr>
                   <td>
                     <strong>
@@ -252,7 +260,7 @@ export function EventComparisonPanel({
                     {formatDurationHours(comparison.nominalSupportBHours)} (janela:{" "}
                     {formatDurationHours(comparison.mergedWindowSpanBHours)})
                   </td>
-                  <td>Sem Δ (janelas mescladas &lt;= 72 h)</td>
+                  <td>—</td>
                 </tr>
               </tbody>
             </table>

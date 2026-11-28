@@ -114,45 +114,49 @@ function ThresholdDurationItem({
     );
   }
 
-  const provenText =
-    dur.provenContinuousHours !== null
-      ? formatDurationHours(dur.provenContinuousHours)
-      : "Não comprovada continuamente (janela mesclada / BLOCKED_LOCAL_DATA)";
+  if (dur.documentaryDurationHours !== undefined) {
+    return (
+      <li>
+        <strong>{dur.thresholdLabel}</strong>{" · "}
+        duração atribuída à fonte documental:{" "}
+        {formatDurationHours(dur.documentaryDurationHours)} ({dur.sourceLabel}).
+        {dur.note && <> {dur.note}</>}
+      </li>
+    );
+  }
 
   return (
     <li>
-      <strong>{dur.thresholdLabel}:</strong> duração contínua comprovada:{" "}
-      <strong>{provenText}</strong>
+      <strong>{dur.thresholdLabel}</strong>
       {dur.mergedWindowSpanHours !== null && (
-        <>
-          {" "}
-          · janela mesclada:{" "}
-          {formatDurationHours(dur.mergedWindowSpanHours)}
-        </>
+        <> · janela mesclada: {formatDurationHours(dur.mergedWindowSpanHours)}</>
       )}
       {dur.readingsAboveCount !== null && (
-        <>
-          {" "}
-          · {dur.readingsAboveCount.toLocaleString("pt-BR")} leituras acima do
-          limiar
-        </>
+        <> · {dur.readingsAboveCount.toLocaleString("pt-BR")} leituras acima do limiar</>
       )}
       {dur.nominalSampleSupportHours !== null && (
-        <>
-          {" "}
-          (suporte amostral nominal:{" "}
-          {formatDurationHours(dur.nominalSampleSupportHours)})
-        </>
+        <> · suporte amostral nominal: {formatDurationHours(dur.nominalSampleSupportHours)}</>
       )}
-      {dur.unaccountedSlotsInWindow !== null &&
-        dur.unaccountedSlotsInWindow > 0 && (
+      {dur.unaccountedSlotsInWindow !== null && (
+        <> · {dur.unaccountedSlotsInWindow.toLocaleString("pt-BR")} passos abaixo do limiar ou em lacuna segundo os metadados</>
+      )}
+      <p>
+        {dur.inferredConsecutiveSampleSpanHours !== null ? (
           <>
-            {" "}
-            · {dur.unaccountedSlotsInWindow.toLocaleString("pt-BR")} passos
-            abaixo do limiar ou em lacuna
+            Intervalo da sequência amostral inferida:{" "}
+            <strong>{formatDurationHours(dur.inferredConsecutiveSampleSpanHours)}</strong>.
+            A contagem preenche a cadência nominal da janela; a sequência ainda
+            precisa ser conferida na série original.
           </>
-        )}{" "}
-      ({dur.sourceLabel}){dur.note ? ` — ${dur.note}` : ""}
+        ) : (
+          "Os metadados da janela não permitem localizar as sequências de amostras ou distinguir todas as lacunas das recessões."
+        )}
+        {" "}Duração contínua:{" "}
+        {dur.provenContinuousHours === null
+          ? "não demonstrada."
+          : formatDurationHours(dur.provenContinuousHours)}
+        {" "}({dur.sourceLabel}){dur.note && <> {dur.note}</>}
+      </p>
     </li>
   );
 }
@@ -164,6 +168,9 @@ function StationObservationCard({
 }>) {
   const station = getStationReferenceById(obs.stationId);
   const avail = getAvailabilityBadge(obs.availability);
+  const operationalReferences = obs.operationalThresholdReferences ?? [];
+  const retrospectiveReferences =
+    obs.peakStageCm === null ? [] : (station?.retrospectiveThresholds ?? []);
 
   return (
     <div className="history-station-obs-card">
@@ -272,9 +279,47 @@ function StationObservationCard({
         </div>
       )}
 
+      {(operationalReferences.length > 0 || retrospectiveReferences.length > 0) && (
+        <div className="history-durations-box">
+          {operationalReferences.length > 0 && (
+            <>
+              <strong>Referências operacionais históricas de inundação</strong>
+              <p>
+                Valores por data de publicação, conforme revisão documental do projeto.
+                Vigência desconhecida entre boletins.
+              </p>
+              <ul>
+                {operationalReferences.map((reference) => (
+                  <li key={reference.publicationDate}>
+                    <a href={reference.sourceUrl} target="_blank" rel="noreferrer">
+                      Boletim SGB de {reference.publicationDate.split("-").reverse().join("/")} · {reference.stageCm} cm
+                    </a>
+                    {reference.verification === "reported_in_project_review" &&
+                      " · PDF pendente de conferência direta"}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {retrospectiveReferences.length > 0 && (
+            <>
+              <strong>Limiares analíticos retrospectivos</strong>
+              <ul>
+                {retrospectiveReferences.map((reference) => (
+                  <li key={reference.id}>
+                    {reference.nativeDisplayLabel} · {reference.label}
+                    {" "}({reference.referenceDate}, {reference.source})
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+
       {obs.thresholdDurations.length > 0 && (
         <div className="history-durations-box">
-          <strong>Duração acima dos limiares da própria estação:</strong>
+          <strong>Métricas acima dos limiares da própria estação</strong>
           <ul>
             {obs.thresholdDurations.map((dur) => (
               <ThresholdDurationItem key={dur.thresholdLabel} dur={dur} />
@@ -340,7 +385,7 @@ export function EventDetailPanel({
   const preparedHydrographs = useMemo(() => {
     return event.stationObservations.map((obs) => {
       const injected = authorizedSeriesByStation?.[obs.stationId];
-      const availability = injected
+      const availability = injected && obs.seriesAvailability !== "unavailable_source_gap"
         ? "available_authorized"
         : obs.seriesAvailability;
       return {
@@ -355,15 +400,7 @@ export function EventDetailPanel({
     });
   }, [event.stationObservations, authorizedSeriesByStation]);
 
-  const readyHydrographs = preparedHydrographs.filter(
-    (
-      item,
-    ): item is {
-      stationId: HistoricalStationId;
-      seriesNote: string;
-      result: Extract<typeof item.result, { status: "ready" }>;
-    } => item.result.status === "ready",
-  );
+  const anyHydrographReady = preparedHydrographs.some(({ result }) => result.status === "ready");
 
   return (
     <article
@@ -635,44 +672,27 @@ export function EventDetailPanel({
         aria-label="Hidrogramas e reprodução temporal"
       >
         <h4>Hidrogramas contínuos e replay da evolução hidrológica</h4>
-        {readyHydrographs.length > 0 ? (
-          readyHydrographs.map((item) => (
-            <HistoricalHydrographViewer
-              key={item.stationId}
-              hydrograph={item.result}
-            />
-          ))
-        ) : (
+        {!anyHydrographReady && (
           <div className="history-hydrograph-blocked-box">
-            <strong>
-              Séries contínuas e replay interativo indisponíveis neste ambiente{" "}
-              (<code>BLOCKED_LOCAL_DATA</code> / autorização pendente)
-            </strong>
+            <strong>Séries contínuas e replay interativo indisponíveis</strong>
             <p>
-              O motor de hidrogramas e replay temporal (preservação explícita de
-              lacunas, cursor, limiares por estação e velocidade 1×–8×) está
-              implementado e validado em testes, mas as séries subdiárias brutas
-              e processadas (<code>data/processed/hydrology/*.csv</code> e{" "}
-              <code>Santo Antonio de Pádua.xlsx</code>) permanecem fora do
-              repositório público até confirmação institucional de redistribuição
-              (pendências #6, #37 e #46).{" "}
-              <strong>
-                Nenhuma curva sintética é fabricada a partir dos picos isolados
-                catalogados acima.
-              </strong>
+              O replay requer uma série subdiária disponível e autorizada.
+              Os picos isolados permanecem no catálogo como observações pontuais.
             </p>
-            <ul className="history-hydrograph-status-list">
-              {preparedHydrographs.map((item) => {
-                const st = getStationReferenceById(item.stationId);
-                return (
-                  <li key={item.stationId}>
-                    <strong>{st?.shortName ?? item.stationId}:</strong>{" "}
-                    {item.seriesNote}
-                  </li>
-                );
-              })}
-            </ul>
           </div>
+        )}
+        {preparedHydrographs.map(({ stationId, seriesNote, result }) =>
+          result.status === "ready" ? (
+            <HistoricalHydrographViewer
+              key={`${event.id}-${stationId}`}
+              hydrograph={result}
+            />
+          ) : (
+            <p key={stationId} className="history-obs-note">
+              <strong>{getStationReferenceById(stationId)?.shortName ?? stationId}:</strong>
+              {" "}{result.message} {seriesNote}
+            </p>
+          ),
         )}
       </section>
 
