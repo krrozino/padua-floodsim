@@ -33,13 +33,23 @@ export type RetrospectiveStationThreshold = {
   readonly source: string;
 };
 
-/** A publication documents a value on its own date, without establishing validity dates. */
+/** A bulletin table is a dated reference, with independent publication and validity metadata. */
 export type OperationalThresholdReference = {
-  readonly stageCm: number;
-  readonly publicationDate: string;
+  readonly eventId: string | null;
+  readonly stationId: HistoricalStationId;
+  readonly tableReferenceDate: string;
+  readonly tableReferenceTime: string;
+  readonly tableReferenceTimezone: string | null;
+  readonly publicationDate: string | null;
+  readonly documentaryDiscrepancy: { readonly openingTextDate: string } | null;
+  readonly observedStageCm: number;
+  readonly forecastStageCm: number;
+  readonly floodThresholdCm: number;
   readonly sourceUrl: string;
+  readonly sourcePage: number;
+  readonly stationIdentificationProvenanceId: string;
   readonly validity: "unknown";
-  readonly verification: "reported_in_project_review" | "verified_in_bulletin";
+  readonly verification: "public_indexed_table_text";
 };
 
 export type HistoricalStationReference = {
@@ -102,6 +112,15 @@ export type ThresholdDurationAggregationScope =
   | "single_event"
   | "multi_event_or_annual_aggregate";
 
+/** The document records the endpoints. Their elapsed time is a derived quantity. */
+export type DocumentedTimeInterval = {
+  readonly overflowAt: string;
+  readonly belowThresholdAt: string;
+  readonly sourceProvenanceId: string;
+  readonly sourceLabel: string;
+  readonly sourcePage: number;
+};
+
 /**
  * Keeps merged windows, nominal sample support and continuity evidence separate.
  * Full nominal cadence inferred from metadata gives the span between the first
@@ -118,7 +137,12 @@ export type StationThresholdDuration = {
   readonly unaccountedSlotsInWindow: number | null;
   readonly inferredConsecutiveSampleSpanHours: number | null;
   readonly provenContinuousHours: number | null;
-  readonly documentaryDurationHours?: number;
+  readonly legacyDurationAttribution?: {
+    readonly hours: number;
+    readonly source: "prior_catalog";
+    readonly originalSourceStatus: "unconfirmed";
+  };
+  readonly documentedTimeInterval?: DocumentedTimeInterval;
   readonly aggregateHoursReported: number | null;
   readonly includesMergedGapsOrRecessions: boolean;
   readonly sourceLabel: string;
@@ -191,7 +215,9 @@ export type ProvenanceArtifact = {
     | "verified_public"
     | "verified_repo_manifest"
     | "blocked_local_data"
+    | "blocked_direct_access"
     | "timeout_in_cloud";
+  readonly verificationNote?: string;
   readonly usageAndRedistribution: string;
 };
 
@@ -217,7 +243,9 @@ export type DocumentaryFloodEvidence = {
   readonly kind: DocumentaryEvidenceKind;
   readonly title: string;
   readonly authorOrInstitution: string;
-  readonly publishedDate: string;
+  readonly publishedDate: string | null;
+  readonly documentDate?: string;
+  readonly provenanceId?: string;
   readonly url: string;
   readonly sha256: string | null;
   readonly locationDescription: string | null;

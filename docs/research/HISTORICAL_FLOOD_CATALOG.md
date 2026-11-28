@@ -2,7 +2,7 @@
 
 **Frente:** Pádua FloodSim — R02-E (`#52`, Backlog Mestre `#53`)  
 **Branch de origem:** `feat/research-r02-flood-history`  
-**Versão do catálogo:** `2026.11.28-r02e.3` ([`lib/history/catalog.ts`](../../lib/history/catalog.ts) · [`lib/history/data/historicalCatalog.json`](../../lib/history/data/historicalCatalog.json))
+**Versão do catálogo:** `2026.11.28-r02e.4` ([`lib/history/catalog.ts`](../../lib/history/catalog.ts) · [`lib/history/data/historicalCatalog.json`](../../lib/history/data/historicalCatalog.json))
 
 **Governança:** Programations Engineering Standard 2.0 — Research  
 **Classificações de dados presentes:** `observed`, `processed`, `official_reference` e `derived` (**zero `mock` público**)
@@ -20,6 +20,8 @@ O módulo **R02-E** transforma os metadados, manifestos hidrológicos e auditori
 - a auditoria geométrica de feições urbanas de controle ([`docs/research/MUNICIPAL_NEIGHBORHOOD_BOUNDARIES.md`](./MUNICIPAL_NEIGHBORHOOD_BOUNDARIES.md));
 - relatórios técnicos oficiais do SGB/CPRM (`doc/25035`, `doc/24903`, `doc/23915`, `doc/22818`), atos normativos da Prefeitura Municipal de Santo Antônio de Pádua (`Decretos nº 004/2022`, `002/2023` e `025/2026`), dissertação acadêmica (Simiqueli, 2024) e reportagens verificadas com autoria e localização identificáveis.
 
+A revisão de proveniência acrescenta ao inventário o Decreto Municipal nº 007/2020 e o Relatório Anual SAH-Pomba 2021 (`doc/22485`). As referências e suas limitações de acesso ficam registradas para futura citação e conferência acadêmica. [Inventário de fontes](../DATA_SOURCES.md#acervo-documental-e-normativo-de-enchentes-históricas-2026-11-26--r02-e--52)
+
 Nenhuma reaquisição histórica em massa foi executada e nenhum arquivo bruto não autorizado foi incluído no repositório Git.
 
 ---
@@ -29,24 +31,28 @@ Nenhuma reaquisição histórica em massa foi executada e nenhum arquivo bruto n
 Nem toda superação de cota hidrométrica comprova extravasamento urbano documentado em ruas e imóveis. O catálogo separa explicitamente duas classes principais e explicita o nível da base documental (`documentaryBasisLevel`):
 
 1. **`documented_urban_flood` (6 eventos):**
-   - **Base institucional primária (`primary_official_act_and_report` — 4 eventos):** `HIST-2012-01-04`, `HIST-2022-01-08`, `HIST-2023-01-08` e `HIST-2026-02-25` (sustentados por decretos municipais oficiais com hash SHA-256 e/ou relatórios técnicos descritivos do SGB).
-   - **Base jornalística secundária citando Defesa Civil / SEDEC-RJ (`secondary_press_citing_civil_defense` — 2 eventos):** `HIST-2020-01-25` e `HIST-2022-02-04` (sustentados por cobertura de imprensa citando Defesa Civil/SEDEC-RJ, sem decreto municipal específico localizado no portal oficial).
+   - **Base institucional primária (`primary_official_act_and_report` — 5 eventos):** `HIST-2012-01-04`, `HIST-2020-01-25`, `HIST-2022-01-08`, `HIST-2023-01-08` e `HIST-2026-02-25`, sustentados por decretos municipais oficiais e/ou relatórios técnicos descritivos do SGB.
+   - **Base jornalística secundária citando Defesa Civil / SEDEC-RJ (`secondary_press_citing_civil_defense` — 1 evento):** `HIST-2022-02-04`, sustentado por cobertura de imprensa citando Defesa Civil/SEDEC-RJ.
 2. **`elevated_hydrological_event` (`hydrological_telemetry_only` — 7 eventos):** elevações hidrométricas catalogadas sem confirmação documental de inundação urbana para o período. Os valores de 240, 275 e 310 cm da régua RHN 58790002, publicados nos relatórios SGB de 2024, servem como referências analíticas retrospectivas. O catálogo mantém o pico observado e a evidência urbana em campos independentes.
+
+O art. 1º (p. 1) do Decreto Municipal nº 007/2020, de 25/01/2020, documenta o transbordamento do Rio Pomba, declara situação de emergência por inundação e identifica bairros atingidos. A fonte primária foi localizada pelo Antigravity. O acesso direto nesta rodada Cloud retornou HTTP 403. O registro inclui a data do ato e o local no nível municipal. Publicação, hash, tamanho e extensão observada permanecem indeterminados. A associação com uma mancha SGB específica continua bloqueada. [Decreto nº 007/2020](https://www.santoantoniodepadua.rj.gov.br/portal/arquivo/2/2020/01-janeiro/decreto_no_007-20_.pdf) · [Parecer independente registrado na PR #62](https://github.com/krrozino/padua-floodsim/pull/62#issuecomment-7246549840)
 
 ### 2.1 Referências operacionais contemporâneas da régua RHN 58790002
 
-Os valores abaixo são cotas de inundação atribuídas aos boletins do SAH-Pomba na revisão do projeto e nas referências reunidas para esta correção. A política de rede da Cloud bloqueou o acesso direto aos seis PDFs nesta rodada (HTTP 403 no túnel). Cada data é a de publicação. A vigência entre boletins e a continuidade vertical da régua permanecem desconhecidas. [Revisão de referência na issue #52](https://github.com/krrozino/padua-floodsim/issues/52#issuecomment-7242433923)
+O Antigravity conferiu os valores no texto público indexado da tabela de monitoramento e previsão (p. 1). A renderização direta dos seis PDFs ficou indisponível na revisão. O catálogo registra esse método, sem hashes ou declaração de inspeção visual dos boletins. A estação RHN 58790002 foi identificada pela Tabela 1 do Relatório Anual SAH-Pomba 2021 segundo o mesmo parecer. O acesso direto ao relatório nesta rodada Cloud retornou HTTP 403. [Parecer independente](https://github.com/krrozino/padua-floodsim/pull/62#issuecomment-7246549840) · [Relatório Anual SAH-Pomba 2021](https://rigeo.sgb.gov.br/jspui/bitstream/doc/22485/3/RELAT%C3%93RIO_ANUAL_2021_POMBA.pdf)
 
-| Publicação | Cota publicada | Contexto no catálogo | Fonte |
-|---|---:|---|---|
-| 25/01/2020 | 500 cm | HIST-2020-01-25 | [Boletim SGB](https://www.sgb.gov.br/sace/boletins/Muriae/20200125_08-20200125%20-%20094752.pdf) |
-| 27/01/2020 | 500 cm | HIST-2020-01-25 | [Boletim SGB](https://www.sgb.gov.br/sace/boletins/Muriae/20200127_08-20200127%20-%20092238.pdf) |
-| 04/02/2020 | 500 cm | HIST-2020-01-25 | [Boletim SGB](https://www.sgb.gov.br/sace/boletins/Muriae/20200204_08-20200204%20-%20092754.pdf) |
-| 14/02/2020 | 500 cm | HIST-2020-02-13 | [Boletim SGB](https://www.sgb.gov.br/sace/boletins/Muriae/20200214_22-20200214%20-%20232848.pdf) |
-| 02/03/2020 | 400 cm | HIST-2020-02-28 | [Boletim SGB](https://www.sgb.gov.br/sace/boletins/Muriae/20200302_08-20200302%20-%20082047.pdf) |
-| 19/02/2021 | 310 cm | Contexto documental, sem evento associado | [Boletim SGB](https://www.sgb.gov.br/sace/boletins/Muriae/20210219_15-20210219%20-%20152924.pdf) |
+As datas e horas abaixo são referências das tabelas, com fuso não informado. A data de publicação é indeterminada nos seis registros. As três datas divergentes da abertura ficam registradas separadamente. A vigência dos limiares e a continuidade vertical da régua permanecem desconhecidas.
 
-Os picos telemétricos dos três eventos de 2020 foram de 398,5 cm (26/01), 408,0 cm (15/02) e 369,0 cm (06/03). A diferença entre as datas dos boletins e as dos picos impede estabelecer qual cota operacional vigorava nos respectivos instantes. O registro de janeiro permanece classificado como inundação urbana documentada com base na imprensa regional que cita a Defesa Civil. Os outros dois permanecem classificados como eventos hidrológicos elevados.
+| Referência da tabela | Observado (cm) | Previsão (cm) | Limiar operacional (cm) | Data divergente na abertura | Contexto no catálogo | Fonte |
+|---|---:|---:|---:|---|---|---|
+| 25/01/2020 08:00 | 287 | 330 | 500 | 25/12/2019 | HIST-2020-01-25 | [Boletim SGB](https://www.sgb.gov.br/sace/boletins/Muriae/20200125_08-20200125%20-%20094752.pdf) |
+| 27/01/2020 08:00 | 342 | 330 | 500 | 27/12/2019 | HIST-2020-01-25 | [Boletim SGB](https://www.sgb.gov.br/sace/boletins/Muriae/20200127_08-20200127%20-%20092238.pdf) |
+| 04/02/2020 08:00 | 270 | 330 | 500 | 04/01/2020 | HIST-2020-01-25 | [Boletim SGB](https://www.sgb.gov.br/sace/boletins/Muriae/20200204_08-20200204%20-%20092754.pdf) |
+| 14/02/2020 22:00 | 404 | 442 | 500 | — | HIST-2020-02-13 | [Boletim SGB](https://www.sgb.gov.br/sace/boletins/Muriae/20200214_22-20200214%20-%20232848.pdf) |
+| 02/03/2020 08:00 | 264 | 270 | 400 | — | HIST-2020-02-28 | [Boletim SGB](https://www.sgb.gov.br/sace/boletins/Muriae/20200302_08-20200302%20-%20082047.pdf) |
+| 19/02/2021 15:00 | 195 | 194 | 310 | — | Contexto documental, sem evento associado | [Boletim SGB](https://www.sgb.gov.br/sace/boletins/Muriae/20210219_15-20210219%20-%20152924.pdf) |
+
+Os picos telemétricos dos três eventos de 2020 foram de 398,5 cm (26/01), 408,0 cm (15/02) e 369,0 cm (06/03). Os boletins contextualizam os eventos. A cota operacional vigente em cada pico é indeterminada. Janeiro tem evidência municipal primária de inundação urbana. Os outros dois registros permanecem classificados como eventos hidrológicos elevados.
 
 ### 2.2 Síntese reconciliada dos 13 eventos catalogados (2012–2026)
 
@@ -55,7 +61,7 @@ Os 12 eventos de 2020 em diante coincidem integralmente com `data/metadata/hydro
 | ID determinístico | Manifesto `EXP-2026-001` | Janela (`ISO`) | Classe / Nível documental | Pico `RHN 58790002` (`cm`) e instante | Pico `INEA 213042120` (`m`) e instante | Pico `58788600` Braúna (`cm`) | Pico `58770000` Cataguases (`cm`) | Status no mapa SGB |
 |---|---|---|---|---:|---:|---:|---:|---|
 | `HIST-2012-01-04` | — *(pré-2020)* | `2012-01-02` a `2012-01-06` | `documented_urban_flood` *(primária)* | `450,0` (`2012-01-04`, diário) | `6,91` (`2012-01-04 01:15` local, DST) | Não disp. | `910,0` (`2012-01-03`) | **Associação bloqueada** *(exploração indep. `4,50 m`)* |
-| `HIST-2020-01-25` | `EVT-20200125-02` | `2020-01-25` a `2020-02-08` | `documented_urban_flood` *(imprensa sec.)* | `398,5` (`2020-01-26T17:15Z`; `383` SAH) | Não extraído | `530,0` | `860,09` | **Associação bloqueada** *(exploração indep. `4,00 m` / `3,75×4,00`)* |
+| `HIST-2020-01-25` | `EVT-20200125-02` | `2020-01-25` a `2020-02-08` | `documented_urban_flood` *(primária)* | `398,5` (`2020-01-26T17:15Z`; `383` SAH) | Não extraído | `530,0` | `860,09` | **Associação bloqueada** *(exploração indep. `4,00 m` / `3,75×4,00`)* |
 | `HIST-2020-02-13` | `EVT-20200213-03` | `2020-02-13` a `2020-02-19` | `elevated_hydrological_event` | `408,0` (`2020-02-15T10:30Z`; `407` SAH) | Não extraído | `492,0` *(49,7% cob., inut.)* | `823,42` | **Associação bloqueada** *(exploração indep. `4,00 m` / `4,00×4,25`)* |
 | `HIST-2020-02-28` | `EVT-20200228-04` | `2020-02-28` a `2020-03-08` | `elevated_hydrological_event` | `369,0` (`2020-03-06T20:30Z`; `372` SAH) | Não extraído | `483,0` | `758,39` | **Associação bloqueada** *(exploração indep. `3,75 m` / `3,50×3,75`)* |
 | `HIST-2022-01-08` | `EVT-20220108-11` | `2022-01-08` a `2022-01-14` | `documented_urban_flood` *(primária)* | `423,0` (`2022-01-11T10:00Z`; `425` SAH) | `6,452` (`2022-01-11 07:15 GMT`) | `528,0` | `762,0` | **Associação bloqueada** *(exploração indep. `4,25 m` / `4,00×4,25`)* |
@@ -93,7 +99,11 @@ O contrato [`StationThresholdDuration`](../../lib/history/contract.ts) separa as
 
 Quando a contagem preenche todos os passos nominais, o catálogo informa a distância entre a primeira e a última amostra como sequência inferida dos metadados. Em `HIST-2020-02-28`, 849 leituras a 15 minutos correspondem a 212,25 h de suporte nominal e a 212 h entre os extremos. A série original é necessária para conferir quais instantes foram amostrados. O comportamento do rio entre medições permanece indeterminado, mesmo após conferir a cadência. Com passos não contabilizados, a janela mesclada por si só não permite localizar todas as lacunas, recessões ou sequências menores.
 
-O catálogo anterior atribuiu ao Decreto Municipal nº 025/2026 uma duração de 38,5 h acima de 5,00 m na régua INEA. As datas que o catálogo cita (26/02 às 23:30 a 01/03 às 14:00 BRT) delimitam 62,5 h. As 38,5 h permanecem como atribuição documental pendente de conferência, fora das comparações de duração.
+Para o transbordo na régua INEA em fevereiro de 2026, o catálogo preserva três registros distintos.
+
+- **38,5 h** é o valor atribuído pelo catálogo anterior, com origem pendente de confirmação. A conferência das três páginas pelo Antigravity constatou a ausência desse valor no ato. [Parecer independente](https://github.com/krrozino/padua-floodsim/pull/62#issuecomment-7246549840)
+- **62,5 h** é o intervalo calculado entre o transbordamento (26/02/2026 às 23h30 BRT) e a saída da cota (01/03/2026 às 14h BRT), registrados na p. 1. O acesso direto ao decreto nesta rodada Cloud retornou HTTP 403. O hash e o tamanho existentes vêm do inventário anterior. [Decreto Municipal nº 025/2026](https://www.santoantoniodepadua.rj.gov.br/portal/arquivo/2/2026/03_marco/decreto_no_025-26_-__declara_situacao_de_emergencia_-_inundacao_180_dias.pdf.pdf)
+- **Duração física contínua indeterminada** (`provenContinuousHours = null`). As 38,5 h e as 62,5 h ficam fora das comparações de duração contínua.
 
 - **Proibição de comparar somas anuais/sazonais como duração individual:** os acumulados publicados nos Relatórios Anuais SAH-Pomba (`246 h >= 310 cm` em jan–fev/2022 e `188 h >= 310 cm` no ciclo 2022/2023) recebem `aggregationScope: "multi_event_or_annual_aggregate"` e são **incondicionalmente excluídos** de [`compareHistoricalEventsOnStation`](../../lib/history/analysis.ts). A diferença `Δ duração` só é calculada quando ambos os eventos possuem `provenContinuousHours` não nulo no mesmo limiar.
 
@@ -133,7 +143,9 @@ A função [`resolveHistoricalMapAssociation`](../../lib/history/analysis.ts) ex
 
 ## 6. Hidrogramas Contínuos e Replay Temporal (`BLOCKED_LOCAL_DATA`)
 
-O motor [`lib/history/hydrograph.ts`](../../lib/history/hydrograph.ts) e o componente [`HistoricalHydrographViewer.tsx`](../../components/history/HistoricalHydrographViewer.tsx) preservam lacunas sem interpolação, recusam `< 2` pontos (`insufficient_points_no_fabrication`) e suportam cursor e replay (`1×–8×`). O gráfico usa UTC−3 fixo nas legendas temporais, separa valores ausentes explícitos e intervalos acima de 1,5 vezes a cadência nominal e rotula as linhas da estação como retrospectivas com fonte e ano. As publicações de vigência desconhecida ficam no detalhe documental do evento. Como os CSVs/XLSX brutos permanecem fora do Git (`BLOCKED_LOCAL_DATA`) e sujeitos às confirmações `#6`, `#37` e `#46`, nenhuma série sintética é fabricada e a UI pública informa o motivo da indisponibilidade por estação.
+O motor [`lib/history/hydrograph.ts`](../../lib/history/hydrograph.ts) e o componente [`HistoricalHydrographViewer.tsx`](../../components/history/HistoricalHydrographViewer.tsx) preservam lacunas sem interpolação, recusam `< 2` pontos (`insufficient_points_no_fabrication`) e suportam cursor e replay (`1×–8×`). O gráfico usa UTC−3 fixo nas legendas temporais, separa valores ausentes explícitos e intervalos acima de 1,5 vezes a cadência nominal e rotula as linhas da estação como retrospectivas com fonte e ano. As referências das tabelas dos boletins ficam no detalhe documental. O replay público permanece bloqueado enquanto os CSVs/XLSX estiverem indisponíveis (`BLOCKED_LOCAL_DATA`) ou sem autorização (`#6`, `#37`, `#46`).
+
+A revisão independente reproduziu uma dependência da ordem em `hydrograph.ts` para leituras conflitantes no mesmo timestamp (pico de 400 ou 250 cm). A resolução dessa dependência é condição para habilitar o replay público com séries reais. [Parecer independente](https://github.com/krrozino/padua-floodsim/pull/62#issuecomment-7246549840) · [Issue #46](https://github.com/krrozino/padua-floodsim/issues/46)
 
 ---
 

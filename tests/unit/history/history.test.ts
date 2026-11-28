@@ -12,8 +12,11 @@ import {
 import {
   HISTORICAL_FLOOD_EVENTS,
   HISTORICAL_STATION_REGISTRY,
+  OPERATIONAL_THRESHOLD_REFERENCES,
   PROVENANCE_ARTIFACTS,
+  getDocumentedIntervalHours,
   getHistoricalEventById,
+  getProvenanceArtifactById,
 } from "../../../lib/history/catalog.ts";
 import type { HistoricalFloodEvent } from "../../../lib/history/contract.ts";
 import {
@@ -166,14 +169,52 @@ describe("R02-E Historical flood catalog, manifest reconciliation, and provenanc
     }
   });
 
-  it("keeps the prior INEA duration as a documentary attribution pending reconciliation", () => {
+  it("keeps 38.5 h from the prior catalog separate from the decree's elapsed time", () => {
     const event = getHistoricalEventById("HIST-2026-02-25")!;
     const inea = event.stationObservations.find((obs) => obs.stationId === "INEA-213042120")!;
     const [duration] = inea.thresholdDurations;
-    assert.equal(duration.documentaryDurationHours, 38.5);
+    assert.deepEqual(duration.legacyDurationAttribution, {
+      hours: 38.5,
+      source: "prior_catalog",
+      originalSourceStatus: "unconfirmed",
+    });
+    assert.ok(!("documentaryDurationHours" in duration));
+    assert.ok(duration.documentedTimeInterval);
+    assert.deepEqual(duration.documentedTimeInterval, {
+      overflowAt: "2026-02-26T23:30:00-03:00",
+      belowThresholdAt: "2026-03-01T14:00:00-03:00",
+      sourceProvenanceId: "PROV-DECRETO-025-2026",
+      sourceLabel: "Decreto Municipal nº 025/2026",
+      sourcePage: 1,
+    });
+    assert.equal(getDocumentedIntervalHours(duration.documentedTimeInterval), 62.5);
     assert.equal(duration.provenContinuousHours, null);
     assert.equal(duration.mergedWindowSpanHours, null);
-    assert.match(duration.note ?? "", /62,5 h/);
+    assert.equal(duration.inferredConsecutiveSampleSpanHours, null);
+    assert.equal(duration.nominalSampleSupportHours, null);
+  });
+
+  it("uses the municipal decree as primary evidence of the January 2020 urban flood", () => {
+    const event = getHistoricalEventById("HIST-2020-01-25")!;
+    assert.equal(event.documentaryBasisLevel, "primary_official_act_and_report");
+    const decree = event.documentaryEvidence.find((doc) => doc.kind === "municipal_decree");
+    assert.ok(decree);
+    assert.match(decree.title, /007\/2020/);
+    assert.equal(decree.documentDate, "2020-01-25");
+    assert.equal(decree.publishedDate, null);
+    assert.match(decree.summary, /Art\. 1º.*p\. 1.*transbordamento.*bairros/i);
+    assert.ok(decree.provenanceId);
+    const source = getProvenanceArtifactById(decree.provenanceId);
+    assert.ok(source);
+    assert.equal(source.url, "https://www.santoantoniodepadua.rj.gov.br/portal/arquivo/2/2020/01-janeiro/decreto_no_007-20_.pdf");
+    assert.equal(decree.url, source.url);
+    assert.equal(decree.sha256, null);
+    assert.equal(source.sha256, null);
+    assert.equal(source.sizeBytes, null);
+    assert.equal(source.accessStatus, "blocked_direct_access");
+    assert.match(source.verificationNote ?? "", /Antigravity/);
+    assert.equal(event.stationObservations.find((obs) => obs.stationId === "RHN-58790002")?.peakStageCm, 398.5);
+    assert.equal(resolveHistoricalMapAssociation(event).status, "blocked");
   });
 
   it("separates documented urban floods, documentary basis tiers, press vs audit kinds, and monthly/annual aggregates", () => {
@@ -234,8 +275,8 @@ describe("R02-E Historical flood catalog, manifest reconciliation, and provenanc
 
     assert.equal(urbanFloodCount, 6);
     assert.equal(elevatedHydroCount, 7);
-    assert.equal(primaryBasisCount, 4);
-    assert.equal(secondaryPressBasisCount, 2);
+    assert.equal(primaryBasisCount, 5);
+    assert.equal(secondaryPressBasisCount, 1);
     assert.ok(PROVENANCE_ARTIFACTS.length >= 9);
 
     // Monthly INEA coverages (< 100%) are stored in periodAggregateNote, never conflated as event-window coveragePct
@@ -268,13 +309,40 @@ describe("R02-E Historical flood catalog, manifest reconciliation, and provenanc
       assert.equal(Boolean(event.urbanImpactSummary), classification === "documented_urban_flood");
       assert.doesNotMatch(event.classificationRationale, /[Ss]uperou a cota de inundação|[Uu]ltrapassou a cota de inundação/);
       const references = obs.operationalThresholdReferences ?? [];
-      assert.deepEqual(references.map((ref) => [ref.publicationDate, ref.stageCm]), expected);
-      for (const ref of references) {
-        assert.equal(ref.validity, "unknown");
-        assert.equal(ref.verification, "reported_in_project_review");
-        assert.match(ref.sourceUrl, /^https:\/\/www\.sgb\.gov\.br\//);
-      }
+      assert.deepEqual(references.map((ref) => [ref.tableReferenceDate, ref.floodThresholdCm]), expected);
       assert.equal(resolveHistoricalMapAssociation(event).status, "blocked");
+    }
+  });
+
+  it("records six SGB table references with uncertain publication, explicit discrepancies, and distinct stage fields", () => {
+    const references = OPERATIONAL_THRESHOLD_REFERENCES;
+    assert.deepEqual(references.map((ref) => [
+      ref.eventId,
+      ref.tableReferenceDate,
+      ref.tableReferenceTime,
+      ref.observedStageCm,
+      ref.forecastStageCm,
+      ref.floodThresholdCm,
+      ref.documentaryDiscrepancy?.openingTextDate ?? null,
+    ]), [
+      ["HIST-2020-01-25", "2020-01-25", "08:00", 287, 330, 500, "2019-12-25"],
+      ["HIST-2020-01-25", "2020-01-27", "08:00", 342, 330, 500, "2019-12-27"],
+      ["HIST-2020-01-25", "2020-02-04", "08:00", 270, 330, 500, "2020-01-04"],
+      ["HIST-2020-02-13", "2020-02-14", "22:00", 404, 442, 500, null],
+      ["HIST-2020-02-28", "2020-03-02", "08:00", 264, 270, 400, null],
+      [null, "2021-02-19", "15:00", 195, 194, 310, null],
+    ]);
+    for (const ref of references) {
+      assert.equal(ref.stationId, "RHN-58790002");
+      assert.equal(ref.tableReferenceTimezone, null);
+      assert.equal(ref.publicationDate, null);
+      assert.equal(ref.validity, "unknown");
+      assert.equal(ref.verification, "public_indexed_table_text");
+      assert.equal(ref.sourcePage, 1);
+      assert.match(ref.sourceUrl, /^https:\/\/www\.sgb\.gov\.br\//);
+      const report = getProvenanceArtifactById(ref.stationIdentificationProvenanceId);
+      assert.match(report?.url ?? "", /\/22485\//);
+      assert.match(report?.verificationNote ?? "", /Tabela 1.*58790002/);
     }
   });
 

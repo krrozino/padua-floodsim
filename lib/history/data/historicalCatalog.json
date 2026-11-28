@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "2026.11.28-r02e.3",
+  "catalogVersion": "2026.11.28-r02e.4",
   "stations": [
     {
       "id": "RHN-58790002",
@@ -283,7 +283,144 @@
       "versionOrDate": "04/03/2026",
       "informationClass": "official_reference",
       "accessStatus": "verified_public",
-      "usageAndRedistribution": "Ato normativo público municipal; registra cronologia oficial da Defesa Civil e leituras INEA (pico de 6,31 m às 14:15 BRT de 28/02/2026)."
+      "usageAndRedistribution": "Ato normativo público municipal; registra cronologia oficial da Defesa Civil e leituras INEA (pico de 6,31 m às 14:15 BRT de 28/02/2026).",
+      "verificationNote": "A revisão independente do Antigravity (PR #62) conferiu três páginas e identificou os horários de transbordamento e saída da cota na p. 1. Acesso direto bloqueado na Cloud (HTTP 403). Tamanho e SHA-256 preservados do inventário anterior."
+    },
+    {
+      "id": "PROV-DECRETO-007-2020",
+      "title": "Decreto Municipal nº 007/2020, de 25 de janeiro de 2020 — Situação de emergência por inundação",
+      "institution": "Prefeitura Municipal de Santo Antônio de Pádua — RJ",
+      "url": "https://www.santoantoniodepadua.rj.gov.br/portal/arquivo/2/2020/01-janeiro/decreto_no_007-20_.pdf",
+      "sha256": null,
+      "sizeBytes": null,
+      "versionOrDate": "25/01/2020 (data do ato)",
+      "informationClass": "official_reference",
+      "accessStatus": "blocked_direct_access",
+      "verificationNote": "Art. 1º, p. 1, segundo a revisão independente do Antigravity registrada na PR #62. Acesso direto bloqueado na Cloud (HTTP 403).",
+      "usageAndRedistribution": "Ato normativo público municipal, referenciado por link institucional."
+    },
+    {
+      "id": "PROV-SGB-SAH-2021",
+      "title": "Relatório Anual do Sistema de Alerta Hidrológico da Bacia do Rio Pomba — 2021",
+      "institution": "Serviço Geológico do Brasil — SGB/CPRM (RIGeo doc/22485)",
+      "url": "https://rigeo.sgb.gov.br/jspui/bitstream/doc/22485/3/RELAT%C3%93RIO_ANUAL_2021_POMBA.pdf",
+      "sha256": null,
+      "sizeBytes": null,
+      "versionOrDate": "2021",
+      "informationClass": "official_reference",
+      "accessStatus": "blocked_direct_access",
+      "verificationNote": "Tabela 1 identifica Santo Antônio de Pádua como a estação 58790002, segundo a revisão independente do Antigravity registrada na PR #62. Acesso direto bloqueado na Cloud (HTTP 403).",
+      "usageAndRedistribution": "Publicação institucional no RIGeo, referenciada por link à fonte oficial."
+    }
+  ],
+  "operationalThresholdReferences": [
+    {
+      "eventId": "HIST-2020-01-25",
+      "stationId": "RHN-58790002",
+      "tableReferenceDate": "2020-01-25",
+      "tableReferenceTime": "08:00",
+      "tableReferenceTimezone": null,
+      "publicationDate": null,
+      "documentaryDiscrepancy": {
+        "openingTextDate": "2019-12-25"
+      },
+      "observedStageCm": 287,
+      "forecastStageCm": 330,
+      "floodThresholdCm": 500,
+      "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20200125_08-20200125%20-%20094752.pdf",
+      "sourcePage": 1,
+      "stationIdentificationProvenanceId": "PROV-SGB-SAH-2021",
+      "validity": "unknown",
+      "verification": "public_indexed_table_text"
+    },
+    {
+      "eventId": "HIST-2020-01-25",
+      "stationId": "RHN-58790002",
+      "tableReferenceDate": "2020-01-27",
+      "tableReferenceTime": "08:00",
+      "tableReferenceTimezone": null,
+      "publicationDate": null,
+      "documentaryDiscrepancy": {
+        "openingTextDate": "2019-12-27"
+      },
+      "observedStageCm": 342,
+      "forecastStageCm": 330,
+      "floodThresholdCm": 500,
+      "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20200127_08-20200127%20-%20092238.pdf",
+      "sourcePage": 1,
+      "stationIdentificationProvenanceId": "PROV-SGB-SAH-2021",
+      "validity": "unknown",
+      "verification": "public_indexed_table_text"
+    },
+    {
+      "eventId": "HIST-2020-01-25",
+      "stationId": "RHN-58790002",
+      "tableReferenceDate": "2020-02-04",
+      "tableReferenceTime": "08:00",
+      "tableReferenceTimezone": null,
+      "publicationDate": null,
+      "documentaryDiscrepancy": {
+        "openingTextDate": "2020-01-04"
+      },
+      "observedStageCm": 270,
+      "forecastStageCm": 330,
+      "floodThresholdCm": 500,
+      "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20200204_08-20200204%20-%20092754.pdf",
+      "sourcePage": 1,
+      "stationIdentificationProvenanceId": "PROV-SGB-SAH-2021",
+      "validity": "unknown",
+      "verification": "public_indexed_table_text"
+    },
+    {
+      "eventId": "HIST-2020-02-13",
+      "stationId": "RHN-58790002",
+      "tableReferenceDate": "2020-02-14",
+      "tableReferenceTime": "22:00",
+      "tableReferenceTimezone": null,
+      "publicationDate": null,
+      "documentaryDiscrepancy": null,
+      "observedStageCm": 404,
+      "forecastStageCm": 442,
+      "floodThresholdCm": 500,
+      "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20200214_22-20200214%20-%20232848.pdf",
+      "sourcePage": 1,
+      "stationIdentificationProvenanceId": "PROV-SGB-SAH-2021",
+      "validity": "unknown",
+      "verification": "public_indexed_table_text"
+    },
+    {
+      "eventId": "HIST-2020-02-28",
+      "stationId": "RHN-58790002",
+      "tableReferenceDate": "2020-03-02",
+      "tableReferenceTime": "08:00",
+      "tableReferenceTimezone": null,
+      "publicationDate": null,
+      "documentaryDiscrepancy": null,
+      "observedStageCm": 264,
+      "forecastStageCm": 270,
+      "floodThresholdCm": 400,
+      "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20200302_08-20200302%20-%20082047.pdf",
+      "sourcePage": 1,
+      "stationIdentificationProvenanceId": "PROV-SGB-SAH-2021",
+      "validity": "unknown",
+      "verification": "public_indexed_table_text"
+    },
+    {
+      "eventId": null,
+      "stationId": "RHN-58790002",
+      "tableReferenceDate": "2021-02-19",
+      "tableReferenceTime": "15:00",
+      "tableReferenceTimezone": null,
+      "publicationDate": null,
+      "documentaryDiscrepancy": null,
+      "observedStageCm": 195,
+      "forecastStageCm": 194,
+      "floodThresholdCm": 310,
+      "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20210219_15-20210219%20-%20152924.pdf",
+      "sourcePage": 1,
+      "stationIdentificationProvenanceId": "PROV-SGB-SAH-2021",
+      "validity": "unknown",
+      "verification": "public_indexed_table_text"
     }
   ],
   "events": [
@@ -489,10 +626,10 @@
       "endDateIso": "2020-02-08",
       "windowTimestampNote": "Janela mesclada em 58790002 (limiar retrospectivo ≥ 240 cm): 2020-01-25T04:30:00Z a 2020-02-08T06:00:00Z (pico em 26/01/2020 às 14:15 BRT).",
       "classification": "documented_urban_flood",
-      "classificationRationale": "Reportagens regionais registram alagamentos em Pádua em 25–26/01/2020 e citam a Defesa Civil. O pico de 398,5 cm é uma leitura da régua RHN 58790002. A classificação se apoia na evidência de impacto urbano, independente do limiar da régua.",
+      "classificationRationale": "O art. 1º do Decreto Municipal nº 007/2020 (p. 1) documenta o transbordamento do Rio Pomba e declara situação de emergência por inundação. A classificação se apoia nessa evidência municipal de impacto urbano. O pico de 398,5 cm é uma leitura da régua RHN 58790002.",
       "summary": "Evento prolongado de verão com pico telemétrico de 398,5 cm em 58790002 em 26/01/2020 (14:15 BRT) e alagamentos urbanos registrados.",
       "hydrologicalContext": "Onda de cheia proveniente de Minas Gerais (Cataguases 860,09 cm em 25/01 19:15Z; Barra do Braúna 530,0 cm em 26/01 08:00Z). Em 58790002, a janela mesclada (<= 72 h) abrangeu 337,5 h, com 796 leituras >= 240 cm (199,0 h de suporte amostral nominal).",
-      "urbanImpactSummary": "Reportagens regionais (G1 Norte Fluminense e J3News, 25–26/01/2020) registram Santo Antônio de Pádua entre os municípios atingidos por alagamentos após a cheia do Rio Pomba.",
+      "urbanImpactSummary": "O Decreto Municipal nº 007/2020 identifica bairros atingidos em Santo Antônio de Pádua. Reportagens regionais de 25–26/01/2020 complementam o registro de alagamentos após a cheia do Rio Pomba.",
       "stationObservations": [
         {
           "stationId": "RHN-58790002",
@@ -567,30 +704,7 @@
           "datumContinuityEvidence": null,
           "periodAggregateNote": "Cobertura exata da janela mesclada não decomposta sem CSV bruto (BLOCKED_LOCAL_DATA). Agregado anual de referência em 2020 (quality_report.json): 95,8% na telemetria.",
           "datumContinuityStatus": "unverified_internal_consistency_only",
-          "datumContinuityNote": "Consistência interna telemétrica × convencional diária verificada em 2020 (quality_report.json), porém sem boletim oficial de nivelamento de RNs por período comprovando equivalência geodésica estrita ao zero 79,709 m (hgeoHNOR_IMBITUBA, SGB set/2024) e com divergência cadastral de 2,415 km em aberto.",
-          "operationalThresholdReferences": [
-            {
-              "stageCm": 500,
-              "publicationDate": "2020-01-25",
-              "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20200125_08-20200125%20-%20094752.pdf",
-              "validity": "unknown",
-              "verification": "reported_in_project_review"
-            },
-            {
-              "stageCm": 500,
-              "publicationDate": "2020-01-27",
-              "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20200127_08-20200127%20-%20092238.pdf",
-              "validity": "unknown",
-              "verification": "reported_in_project_review"
-            },
-            {
-              "stageCm": 500,
-              "publicationDate": "2020-02-04",
-              "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20200204_08-20200204%20-%20092754.pdf",
-              "validity": "unknown",
-              "verification": "reported_in_project_review"
-            }
-          ]
+          "datumContinuityNote": "Consistência interna telemétrica × convencional diária verificada em 2020 (quality_report.json), porém sem boletim oficial de nivelamento de RNs por período comprovando equivalência geodésica estrita ao zero 79,709 m (hgeoHNOR_IMBITUBA, SGB set/2024) e com divergência cadastral de 2,415 km em aberto."
         },
         {
           "stationId": "INEA-213042120",
@@ -706,6 +820,21 @@
       ],
       "documentaryEvidence": [
         {
+          "id": "DOC-2020-JAN-DECRETO",
+          "kind": "municipal_decree",
+          "title": "Decreto Municipal nº 007/2020, de 25 de janeiro de 2020 — Situação de emergência por inundação",
+          "authorOrInstitution": "Prefeitura Municipal de Santo Antônio de Pádua — RJ",
+          "publishedDate": null,
+          "documentDate": "2020-01-25",
+          "provenanceId": "PROV-DECRETO-007-2020",
+          "url": "https://www.santoantoniodepadua.rj.gov.br/portal/arquivo/2/2020/01-janeiro/decreto_no_007-20_.pdf",
+          "sha256": null,
+          "locationDescription": "Santo Antônio de Pádua, RJ",
+          "summary": "Art. 1º (p. 1) documenta o transbordamento do Rio Pomba, declara situação de emergência por inundação e identifica bairros atingidos.",
+          "usageRights": "Ato normativo público municipal, referenciado por link institucional.",
+          "photoAttribution": null
+        },
+        {
           "id": "DOC-2020-JAN-G1",
           "kind": "press_report",
           "title": "Chega a 6 mil o número de desalojados ou desabrigados em enchentes no Norte e Noroeste do RJ",
@@ -733,14 +862,15 @@
         }
       ],
       "keyDivergencesAndCaveats": [
-        "Divergência de 15,5 cm em 58790002 entre o pico telemétrico de 15 min (398,5 cm) e a Tabela 5 do SAH-Pomba 2024 (383 cm)."
+        "Divergência de 15,5 cm em 58790002 entre o pico telemétrico de 15 min (398,5 cm) e a Tabela 5 do SAH-Pomba 2024 (383 cm).",
+        "A evidência municipal de impacto urbano não estabelece correspondência com uma mancha SGB específica."
       ],
       "controlPointIds": [
         "CP-MONSENHOR-DINIZ",
         "CP-ILHA-CONVIVENCIA"
       ],
       "primaryStationId": "RHN-58790002",
-      "documentaryBasisLevel": "secondary_press_citing_civil_defense"
+      "documentaryBasisLevel": "primary_official_act_and_report"
     },
     {
       "id": "HIST-2020-02-13",
@@ -820,16 +950,7 @@
           "datumContinuityEvidence": null,
           "periodAggregateNote": "Cobertura exata da janela mesclada não decomposta sem CSV bruto (BLOCKED_LOCAL_DATA). Agregado anual de referência em 2020 (quality_report.json): 95,8% na telemetria.",
           "datumContinuityStatus": "unverified_internal_consistency_only",
-          "datumContinuityNote": "Consistência interna telemétrica × convencional diária verificada em 2020 (quality_report.json), porém sem boletim oficial de nivelamento de RNs por período comprovando equivalência geodésica estrita ao zero 79,709 m (hgeoHNOR_IMBITUBA, SGB set/2024) e com divergência cadastral de 2,415 km em aberto.",
-          "operationalThresholdReferences": [
-            {
-              "stageCm": 500,
-              "publicationDate": "2020-02-14",
-              "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20200214_22-20200214%20-%20232848.pdf",
-              "validity": "unknown",
-              "verification": "reported_in_project_review"
-            }
-          ]
+          "datumContinuityNote": "Consistência interna telemétrica × convencional diária verificada em 2020 (quality_report.json), porém sem boletim oficial de nivelamento de RNs por período comprovando equivalência geodésica estrita ao zero 79,709 m (hgeoHNOR_IMBITUBA, SGB set/2024) e com divergência cadastral de 2,415 km em aberto."
         },
         {
           "stationId": "RHN-58788600",
@@ -928,7 +1049,7 @@
         }
       ],
       "keyDivergencesAndCaveats": [
-        "A revisão do projeto atribui ao boletim de 14/02/2020 uma cota operacional publicada de 500 cm, distinta do pico observado. A vigência permanece desconhecida.",
+        "A tabela do boletim com referência de 14/02/2020 às 22h registra um limiar operacional de 500 cm, distinto do pico observado. A vigência permanece desconhecida.",
         "Barra do Braúna (58788600) teve 50,3% de falhas de transmissão durante o evento, sendo bloqueada para comparações."
       ],
       "controlPointIds": [
@@ -1016,16 +1137,7 @@
           "datumContinuityEvidence": null,
           "periodAggregateNote": "Agregado anual de referência em 2020 (quality_report.json): 95,8% de completude telemétrica.",
           "datumContinuityStatus": "unverified_internal_consistency_only",
-          "datumContinuityNote": "Consistência interna telemétrica × convencional diária verificada em 2020 (quality_report.json), porém sem boletim oficial de nivelamento de RNs por período comprovando equivalência geodésica estrita ao zero 79,709 m (hgeoHNOR_IMBITUBA, SGB set/2024) e com divergência cadastral de 2,415 km em aberto.",
-          "operationalThresholdReferences": [
-            {
-              "stageCm": 400,
-              "publicationDate": "2020-03-02",
-              "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20200302_08-20200302%20-%20082047.pdf",
-              "validity": "unknown",
-              "verification": "reported_in_project_review"
-            }
-          ]
+          "datumContinuityNote": "Consistência interna telemétrica × convencional diária verificada em 2020 (quality_report.json), porém sem boletim oficial de nivelamento de RNs por período comprovando equivalência geodésica estrita ao zero 79,709 m (hgeoHNOR_IMBITUBA, SGB set/2024) e com divergência cadastral de 2,415 km em aberto."
         },
         {
           "stationId": "RHN-58788600",
@@ -2623,10 +2735,21 @@
               "provenContinuousHours": null,
               "aggregateHoursReported": null,
               "includesMergedGapsOrRecessions": false,
-              "sourceLabel": "Decreto Municipal nº 025/2026 (26/02 23:30 BRT a 01/03 14:00 BRT)",
-              "note": "O catálogo anterior atribuiu 38,5 h ao decreto. As datas citadas delimitam 62,5 h e a série original não está disponível para reconciliar o intervalo acima do limiar.",
+              "sourceLabel": "Catálogo anterior e cronologia municipal",
+              "note": "A série original está indisponível nesta rodada para examinar a continuidade física.",
               "inferredConsecutiveSampleSpanHours": null,
-              "documentaryDurationHours": 38.5
+              "legacyDurationAttribution": {
+                "hours": 38.5,
+                "source": "prior_catalog",
+                "originalSourceStatus": "unconfirmed"
+              },
+              "documentedTimeInterval": {
+                "overflowAt": "2026-02-26T23:30:00-03:00",
+                "belowThresholdAt": "2026-03-01T14:00:00-03:00",
+                "sourceProvenanceId": "PROV-DECRETO-025-2026",
+                "sourceLabel": "Decreto Municipal nº 025/2026",
+                "sourcePage": 1
+              }
             }
           ],
           "coveragePct": 100,

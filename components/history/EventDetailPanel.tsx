@@ -5,6 +5,8 @@ import { getControlPointEvidenceLabel } from "@/components/history/ControlPoints
 import { HistoricalHydrographViewer } from "@/components/history/HistoricalHydrographViewer";
 import { resolveHistoricalMapAssociation } from "@/lib/history/analysis";
 import {
+  OPERATIONAL_THRESHOLD_REFERENCES,
+  getDocumentedIntervalHours,
   getProvenanceArtifactById,
   getStationReferenceById,
 } from "@/lib/history/catalog";
@@ -14,6 +16,7 @@ import type {
   HistoricalControlPoint,
   HistoricalFloodEvent,
   HistoricalStationId,
+  OperationalThresholdReference,
   StationEventAvailability,
   StationEventObservation,
   StationThresholdDuration,
@@ -47,6 +50,14 @@ export type HistoricalMapAssociationSelection = {
 
 function formatSgbMeters(cm: number): string {
   return (cm / 100).toFixed(2).replace(".", ",");
+}
+
+function formatCalendarDate(date: string): string {
+  return date.split("-").reverse().join("/");
+}
+
+function formatDocumentedLocalTime(timestamp: string): string {
+  return `${formatCalendarDate(timestamp.slice(0, 10))} ${timestamp.slice(11, 16)}`;
 }
 
 function getAvailabilityBadge(availability: StationEventAvailability): {
@@ -114,13 +125,30 @@ function ThresholdDurationItem({
     );
   }
 
-  if (dur.documentaryDurationHours !== undefined) {
+  const legacy = dur.legacyDurationAttribution;
+  const interval = dur.documentedTimeInterval;
+  if (legacy || interval) {
+    const intervalSource = interval && getProvenanceArtifactById(interval.sourceProvenanceId);
     return (
       <li>
-        <strong>{dur.thresholdLabel}</strong>{" · "}
-        duração atribuída à fonte documental:{" "}
-        {formatDurationHours(dur.documentaryDurationHours)} ({dur.sourceLabel}).
-        {dur.note && <> {dur.note}</>}
+        <strong>{dur.thresholdLabel}</strong>
+        {legacy && (
+          <p>{formatDurationHours(legacy.hours)} (catálogo anterior, origem pendente de confirmação).</p>
+        )}
+        {interval && (
+          <p>
+            {formatDurationHours(getDocumentedIntervalHours(interval))} (intervalo calculado entre os horários).
+            {" "}Transbordamento em <time dateTime={interval.overflowAt}>{formatDocumentedLocalTime(interval.overflowAt)}</time>
+            {" "}e saída da cota em <time dateTime={interval.belowThresholdAt}>{formatDocumentedLocalTime(interval.belowThresholdAt)}</time>
+            {" "}BRT.{" "}
+            {intervalSource ? (
+              <a href={intervalSource.url} target="_blank" rel="noreferrer">
+                {interval.sourceLabel}, p. {interval.sourcePage}
+              </a>
+            ) : <>{interval.sourceLabel}, p. {interval.sourcePage}</>}
+          </p>
+        )}
+        <p>Duração física contínua indeterminada. {dur.note}</p>
       </li>
     );
   }
@@ -161,6 +189,35 @@ function ThresholdDurationItem({
   );
 }
 
+function OperationalThresholdReferenceItem({
+  reference,
+}: Readonly<{ reference: OperationalThresholdReference }>) {
+  return (
+    <li>
+      <a href={reference.sourceUrl} target="_blank" rel="noreferrer">
+        Referência da tabela do boletim SGB · {formatCalendarDate(reference.tableReferenceDate)} {reference.tableReferenceTime}
+      </a>
+      {" "}({reference.tableReferenceTimezone ?? "fuso não informado"}).
+      <div>
+        Observado {reference.observedStageCm} cm · Previsão {reference.forecastStageCm} cm
+        {" "}· Limiar operacional {reference.floodThresholdCm} cm.
+      </div>
+      <div>
+        {reference.publicationDate
+          ? `Publicação em ${formatCalendarDate(reference.publicationDate)}.`
+          : "Publicação indeterminada."}
+        {reference.documentaryDiscrepancy && (
+          <> Divergência documental. Abertura do boletim menciona {formatCalendarDate(reference.documentaryDiscrepancy.openingTextDate)}.</>
+        )}
+      </div>
+      <div>
+        Conferência do Antigravity pelo texto público indexado da tabela (p. {reference.sourcePage}).
+        {" "}PDF indisponível para renderização direta na revisão.
+      </div>
+    </li>
+  );
+}
+
 function StationObservationCard({
   obs,
 }: Readonly<{
@@ -169,6 +226,12 @@ function StationObservationCard({
   const station = getStationReferenceById(obs.stationId);
   const avail = getAvailabilityBadge(obs.availability);
   const operationalReferences = obs.operationalThresholdReferences ?? [];
+  const stationIdentification = getProvenanceArtifactById(
+    operationalReferences[0]?.stationIdentificationProvenanceId ?? "",
+  );
+  const unassociatedReferences = operationalReferences.length > 0
+    ? OPERATIONAL_THRESHOLD_REFERENCES.filter((ref) => ref.stationId === obs.stationId && ref.eventId === null)
+    : [];
   const retrospectiveReferences =
     obs.peakStageCm === null ? [] : (station?.retrospectiveThresholds ?? []);
 
@@ -285,20 +348,28 @@ function StationObservationCard({
             <>
               <strong>Referências operacionais históricas de inundação</strong>
               <p>
-                Valores por data de publicação, conforme revisão documental do projeto.
-                Vigência desconhecida entre boletins.
+                Vigência desconhecida.{" "}
+                {stationIdentification && (
+                  <a href={stationIdentification.url} target="_blank" rel="noreferrer">
+                    Estação RHN 58790002 identificada na Tabela 1 do relatório SAH-Pomba 2021
+                  </a>
+                )}
               </p>
               <ul>
                 {operationalReferences.map((reference) => (
-                  <li key={reference.publicationDate}>
-                    <a href={reference.sourceUrl} target="_blank" rel="noreferrer">
-                      Boletim SGB de {reference.publicationDate.split("-").reverse().join("/")} · {reference.stageCm} cm
-                    </a>
-                    {reference.verification === "reported_in_project_review" &&
-                      " · PDF pendente de conferência direta"}
-                  </li>
+                  <OperationalThresholdReferenceItem key={reference.sourceUrl} reference={reference} />
                 ))}
               </ul>
+              {unassociatedReferences.length > 0 && (
+                <>
+                  <p>Contexto documental sem evento associado</p>
+                  <ul>
+                    {unassociatedReferences.map((reference) => (
+                      <OperationalThresholdReferenceItem key={reference.sourceUrl} reference={reference} />
+                    ))}
+                  </ul>
+                </>
+              )}
             </>
           )}
           {retrospectiveReferences.length > 0 && (
@@ -377,10 +448,13 @@ export function EventDetailPanel({
         ids.add(pid);
       }
     }
+    for (const doc of event.documentaryEvidence) {
+      if (doc.provenanceId) ids.add(doc.provenanceId);
+    }
     return Array.from(ids)
       .map((pid) => getProvenanceArtifactById(pid))
       .filter((item): item is NonNullable<typeof item> => Boolean(item));
-  }, [event.stationObservations]);
+  }, [event.documentaryEvidence, event.stationObservations]);
 
   const preparedHydrographs = useMemo(() => {
     return event.stationObservations.map((obs) => {
@@ -709,7 +783,11 @@ export function EventDetailPanel({
                 <span className="history-doc-kind">
                   {getEvidenceKindLabel(doc.kind)}
                 </span>
-                <span className="history-doc-date">{doc.publishedDate}</span>
+                <span className="history-doc-date">
+                  {doc.documentDate
+                    ? <time dateTime={doc.documentDate}>Ato de {formatCalendarDate(doc.documentDate)}</time>
+                    : doc.publishedDate}
+                </span>
               </div>
               <strong>{doc.title}</strong>
               <p className="history-doc-author">
@@ -782,6 +860,7 @@ export function EventDetailPanel({
                 )}
               </div>
               <div className="history-provenance-rights">
+                {art.verificationNote && <>{art.verificationNote}{" "}</>}
                 {art.usageAndRedistribution}{" "}
                 <a
                   className="source-link"
