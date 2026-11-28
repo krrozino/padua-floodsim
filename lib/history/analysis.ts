@@ -132,6 +132,8 @@ export type CompatibleEventComparisonResult =
       readonly provenDurationAHours: number | null;
       readonly provenDurationBHours: number | null;
       readonly deltaProvenDurationHours: number | null;
+      readonly inferredSampleSpanAHours: number | null;
+      readonly inferredSampleSpanBHours: number | null;
       readonly nominalSupportAHours: number | null;
       readonly nominalSupportBHours: number | null;
       readonly mergedWindowSpanAHours: number | null;
@@ -149,6 +151,8 @@ type SharedDurationMetrics = {
   readonly provenDurationAHours: number | null;
   readonly provenDurationBHours: number | null;
   readonly deltaProvenDurationHours: number | null;
+  readonly inferredSampleSpanAHours: number | null;
+  readonly inferredSampleSpanBHours: number | null;
   readonly nominalSupportAHours: number | null;
   readonly nominalSupportBHours: number | null;
   readonly mergedWindowSpanAHours: number | null;
@@ -191,23 +195,19 @@ function computeSharedThresholdComparison(
       matchingB.provenContinuousHours,
       100,
     );
-    const hasMergedOrUnproven =
-      durA.includesMergedGapsOrRecessions ||
-      matchingB.includesMergedGapsOrRecessions ||
-      durA.provenContinuousHours === null ||
-      matchingB.provenContinuousHours === null;
-
     return {
       sharedThresholdLabel: durA.thresholdLabel,
       provenDurationAHours: durA.provenContinuousHours,
       provenDurationBHours: matchingB.provenContinuousHours,
       deltaProvenDurationHours: deltaProven,
+      inferredSampleSpanAHours: durA.inferredConsecutiveSampleSpanHours,
+      inferredSampleSpanBHours: matchingB.inferredConsecutiveSampleSpanHours,
       nominalSupportAHours: durA.nominalSampleSupportHours,
       nominalSupportBHours: matchingB.nominalSampleSupportHours,
       mergedWindowSpanAHours: durA.mergedWindowSpanHours,
       mergedWindowSpanBHours: matchingB.mergedWindowSpanHours,
-      warning: hasMergedOrUnproven
-        ? "Ao menos um evento possui janela mesclada (<= 72 h) com lacunas ou recessões abaixo do limiar; por isso a diferença de duração contínua comprovada não é computada sobre a extensão bruta da janela."
+      warning: deltaProven === null
+        ? "A diferença de duração contínua exige comprovação nos dois eventos. Janelas mescladas e sequências amostrais inferidas descrevem os registros disponíveis."
         : null,
     };
   }
@@ -217,6 +217,8 @@ function computeSharedThresholdComparison(
     provenDurationAHours: null,
     provenDurationBHours: null,
     deltaProvenDurationHours: null,
+    inferredSampleSpanAHours: null,
+    inferredSampleSpanBHours: null,
     nominalSupportAHours: null,
     nominalSupportBHours: null,
     mergedWindowSpanAHours: null,
@@ -237,7 +239,9 @@ function isUsableObservation(
     obs &&
       obs.usableForComparison &&
       obs.peakStageCm !== null &&
-      obs.rawPeakValue !== null,
+      Number.isFinite(obs.peakStageCm) &&
+      obs.rawPeakValue !== null &&
+      Number.isFinite(obs.rawPeakValue),
   );
 }
 
@@ -389,6 +393,8 @@ export function compareHistoricalEventsOnStation(
     provenDurationAHours: durationCmp.provenDurationAHours,
     provenDurationBHours: durationCmp.provenDurationBHours,
     deltaProvenDurationHours: durationCmp.deltaProvenDurationHours,
+    inferredSampleSpanAHours: durationCmp.inferredSampleSpanAHours,
+    inferredSampleSpanBHours: durationCmp.inferredSampleSpanBHours,
     nominalSupportAHours: durationCmp.nominalSupportAHours,
     nominalSupportBHours: durationCmp.nominalSupportBHours,
     mergedWindowSpanAHours: durationCmp.mergedWindowSpanAHours,

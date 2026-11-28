@@ -24,12 +24,32 @@ export type HistoricalStationId =
 
 export type StageDisplayUnit = "cm" | "m";
 
-export type StationThresholdDefinition = {
+export type RetrospectiveStationThreshold = {
   readonly id: string;
   readonly label: string;
   readonly stageCm: number;
   readonly nativeDisplayLabel: string;
+  readonly referenceDate: string;
   readonly source: string;
+};
+
+/** A bulletin table is a dated reference, with independent publication and validity metadata. */
+export type OperationalThresholdReference = {
+  readonly eventId: string | null;
+  readonly stationId: HistoricalStationId;
+  readonly tableReferenceDate: string;
+  readonly tableReferenceTime: string;
+  readonly tableReferenceTimezone: string | null;
+  readonly publicationDate: string | null;
+  readonly documentaryDiscrepancy: { readonly openingTextDate: string } | null;
+  readonly observedStageCm: number;
+  readonly forecastStageCm: number;
+  readonly floodThresholdCm: number;
+  readonly sourceUrl: string;
+  readonly sourcePage: number;
+  readonly stationIdentificationProvenanceId: string;
+  readonly validity: "unknown";
+  readonly verification: "public_indexed_table_text";
 };
 
 export type HistoricalStationReference = {
@@ -50,7 +70,7 @@ export type HistoricalStationReference = {
   readonly verticalDatumStatus: "confirmed" | "unconfirmed" | "not_applicable";
   readonly coordinatesWgs84: GeoPoint | null;
   readonly coordinateStatusNote: string;
-  readonly thresholds: readonly StationThresholdDefinition[];
+  readonly retrospectiveThresholds: readonly RetrospectiveStationThreshold[];
   readonly sgbCrosswalkValidated: boolean;
   readonly independenceConstraintNote: string;
   readonly historicalAuditStatus:
@@ -92,14 +112,20 @@ export type ThresholdDurationAggregationScope =
   | "single_event"
   | "multi_event_or_annual_aggregate";
 
+/** The document records the endpoints. Their elapsed time is a derived quantity. */
+export type DocumentedTimeInterval = {
+  readonly overflowAt: string;
+  readonly belowThresholdAt: string;
+  readonly sourceProvenanceId: string;
+  readonly sourceLabel: string;
+  readonly sourcePage: number;
+};
+
 /**
- * Decomposes threshold-exceedance metrics so that:
- * 1. `mergedWindowSpanHours` (`end_utc - start_utc` with `merge_gap_hours <= 72 h` in `candidate_events.json`)
- *    is never conflated with continuous proven exceedance;
- * 2. `readingsAboveCount` and `nominalSampleSupportHours` (`n * cadenceHours`) are shown explicitly;
- * 3. `unaccountedSlotsInWindow` (`expectedSlotsInSpan - readingsAboveCount`) exposes sub-threshold recessions or gaps;
- * 4. `provenContinuousHours` is populated ONLY when continuous exceedance without internal gaps/recessions is proven;
- * 5. `multi_event_or_annual_aggregate` sums (e.g. annual hours >= 310 cm) are never compared as individual event durations.
+ * Keeps merged windows, nominal sample support and continuity evidence separate.
+ * Full nominal cadence inferred from metadata gives the span between the first
+ * and last samples. It does not resolve river behavior between measurements.
+ * Period totals are separate from event windows.
  */
 export type StationThresholdDuration = {
   readonly thresholdLabel: string;
@@ -109,7 +135,14 @@ export type StationThresholdDuration = {
   readonly readingsAboveCount: number | null;
   readonly nominalSampleSupportHours: number | null;
   readonly unaccountedSlotsInWindow: number | null;
+  readonly inferredConsecutiveSampleSpanHours: number | null;
   readonly provenContinuousHours: number | null;
+  readonly legacyDurationAttribution?: {
+    readonly hours: number;
+    readonly source: "prior_catalog";
+    readonly originalSourceStatus: "unconfirmed";
+  };
+  readonly documentedTimeInterval?: DocumentedTimeInterval;
   readonly aggregateHoursReported: number | null;
   readonly includesMergedGapsOrRecessions: boolean;
   readonly sourceLabel: string;
@@ -155,6 +188,7 @@ export type StationEventObservation = {
   readonly accumulatedRainMm: number | null;
   readonly rainStationLabel: string | null;
   readonly rainWindowNote: string | null;
+  readonly operationalThresholdReferences?: readonly OperationalThresholdReference[];
   readonly thresholdDurations: readonly StationThresholdDuration[];
   /** Event-window coverage percentage ONLY (`null` when only monthly/annual aggregates exist). */
   readonly coveragePct: number | null;
@@ -181,7 +215,9 @@ export type ProvenanceArtifact = {
     | "verified_public"
     | "verified_repo_manifest"
     | "blocked_local_data"
+    | "blocked_direct_access"
     | "timeout_in_cloud";
+  readonly verificationNote?: string;
   readonly usageAndRedistribution: string;
 };
 
@@ -207,7 +243,9 @@ export type DocumentaryFloodEvidence = {
   readonly kind: DocumentaryEvidenceKind;
   readonly title: string;
   readonly authorOrInstitution: string;
-  readonly publishedDate: string;
+  readonly publishedDate: string | null;
+  readonly documentDate?: string;
+  readonly provenanceId?: string;
   readonly url: string;
   readonly sha256: string | null;
   readonly locationDescription: string | null;

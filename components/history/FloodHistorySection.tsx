@@ -34,6 +34,15 @@ import type { GeoPoint } from "@/lib/sgb/location";
 const FILTERABLE_STATIONS = HISTORICAL_STATION_REGISTRY.filter(
   (s) => s.historicalAuditStatus !== "inventory_only_not_audited",
 );
+const DOCUMENTED_URBAN_FLOODS = HISTORICAL_FLOOD_EVENTS.filter(
+  (event) => event.classification === "documented_urban_flood",
+);
+const PRIMARY_BASIS_TOTAL = DOCUMENTED_URBAN_FLOODS.filter(
+  (event) => event.documentaryBasisLevel === "primary_official_act_and_report",
+).length;
+const SECONDARY_BASIS_TOTAL = DOCUMENTED_URBAN_FLOODS.filter(
+  (event) => event.documentaryBasisLevel === "secondary_press_citing_civil_defense",
+).length;
 
 function TimelineEventCard({
   event,
@@ -175,14 +184,7 @@ export function FloodHistorySection({
     return exact ?? filteredEvents[0] ?? null;
   }, [filteredEvents, selectedEventId]);
 
-  const urbanFloodTotal = useMemo(
-    () =>
-      HISTORICAL_FLOOD_EVENTS.filter(
-        (ev) => ev.classification === "documented_urban_flood",
-      ).length,
-    [],
-  );
-
+  const urbanFloodTotal = DOCUMENTED_URBAN_FLOODS.length;
   const elevatedPulseTotal = HISTORICAL_FLOOD_EVENTS.length - urbanFloodTotal;
 
   const hasActiveFilters =
@@ -241,7 +243,7 @@ export function FloodHistorySection({
           <div className="history-kpi-card">
             <span>Inundações urbanas documentadas</span>
             <strong>{urbanFloodTotal}</strong>
-            <small>Com decretos, Defesa Civil ou fotos verificadas</small>
+            <small>{PRIMARY_BASIS_TOTAL} com base primária e {SECONDARY_BASIS_TOTAL} com base secundária</small>
           </div>
           <div className="history-kpi-card">
             <span>Eventos hidrológicos elevados</span>
@@ -509,6 +511,7 @@ export function FloodHistorySection({
                     </div>
                   ) : null}
                   <div className="history-provenance-rights">
+                    {art.verificationNote && <>{art.verificationNote}{" "}</>}
                     {art.usageAndRedistribution}{" "}
                     <a
                       className="source-link"

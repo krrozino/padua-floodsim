@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "2026.11.26-r02e.2",
+  "catalogVersion": "2026.11.28-r02e.4",
   "stations": [
     {
       "id": "RHN-58790002",
@@ -19,27 +19,30 @@
       "verticalDatumStatus": "confirmed",
       "coordinatesWgs84": null,
       "coordinateStatusNote": "Divergência cadastral de 2,415 km entre ANA HidroInventário (-21,5422, -42,1806) e Relatório Anual SAH-Pomba 2024 (-21,5375, -42,1578). Não plotada como ponto único até confirmação institucional.",
-      "thresholds": [
+      "retrospectiveThresholds": [
         {
           "id": "sgb-attention",
           "label": "Cota de Atenção (SAH-Pomba / SGB)",
           "stageCm": 240,
           "nativeDisplayLabel": "240 cm (2,40 m)",
-          "source": "SGB Relatório Mancha 2024 (doc/25035) e SAH-Pomba 2024 (doc/24903)"
+          "source": "SGB Relatório Mancha 2024 (doc/25035) e SAH-Pomba 2024 (doc/24903)",
+          "referenceDate": "2024"
         },
         {
           "id": "sgb-alert",
           "label": "Cota de Alerta (SAH-Pomba / SGB)",
           "stageCm": 275,
           "nativeDisplayLabel": "275 cm (2,75 m)",
-          "source": "SGB Relatório Mancha 2024 (doc/25035) e SAH-Pomba 2024 (doc/24903)"
+          "source": "SGB Relatório Mancha 2024 (doc/25035) e SAH-Pomba 2024 (doc/24903)",
+          "referenceDate": "2024"
         },
         {
           "id": "sgb-flood",
           "label": "Cota de Inundação / 1º dano (SAH-Pomba / SGB)",
           "stageCm": 310,
           "nativeDisplayLabel": "310 cm (3,10 m)",
-          "source": "SGB Relatório Mancha 2024 (doc/25035) e SAH-Pomba 2024 (doc/24903)"
+          "source": "SGB Relatório Mancha 2024 (doc/25035) e SAH-Pomba 2024 (doc/24903)",
+          "referenceDate": "2024"
         }
       ],
       "sgbCrosswalkValidated": true,
@@ -68,20 +71,22 @@
         "lon": -42.20767
       },
       "coordinateStatusNote": "Coordenada WGS84 confirmada na Ficha Descritiva INEA e InventarioINEA2026.xlsx (-21,51122, -42,20767), ~6 km a montante do centro urbano.",
-      "thresholds": [
+      "retrospectiveThresholds": [
         {
           "id": "inea-max-alert",
           "label": "Alerta Máximo (80% da escala INEA)",
           "stageCm": 400,
           "nativeDisplayLabel": "4,00 m (400 cm)",
-          "source": "InventarioINEA2026.xlsx (linha 89)"
+          "source": "InventarioINEA2026.xlsx (linha 89)",
+          "referenceDate": "2026"
         },
         {
           "id": "inea-overflow",
           "label": "Cota de Transbordamento (margem direita INEA)",
           "stageCm": 500,
           "nativeDisplayLabel": "5,00 m (500 cm)",
-          "source": "Ficha Descritiva INEA e InventarioINEA2026.xlsx (linha 89)"
+          "source": "Ficha Descritiva INEA e InventarioINEA2026.xlsx (linha 89)",
+          "referenceDate": "2026"
         }
       ],
       "sgbCrosswalkValidated": false,
@@ -110,7 +115,7 @@
         "lon": -42.3919
       },
       "coordinateStatusNote": "Coordenada SIRGAS 2000 / WGS84 registrada no ANA HidroInventário (-21,4453, -42,3919).",
-      "thresholds": [],
+      "retrospectiveThresholds": [],
       "sgbCrosswalkValidated": false,
       "independenceConstraintNote": "Estação de restituição hidrelétrica em Recreio/MG. Exige triagem obrigatória de patamares constantes (flatlines) e nunca aciona cenários espaciais em Pádua.",
       "historicalAuditStatus": "audited_upstream",
@@ -137,7 +142,7 @@
         "lon": -42.6964
       },
       "coordinateStatusNote": "Coordenada SIRGAS 2000 / WGS84 registrada no ANA HidroInventário (-21,3894, -42,6964).",
-      "thresholds": [],
+      "retrospectiveThresholds": [],
       "sgbCrosswalkValidated": false,
       "independenceConstraintNote": "Estação em Cataguases/MG (~5.880 km²), usada exclusivamente para contexto de propagação de onda de cheia na bacia do Rio Pomba e verificação cruzada de lacunas.",
       "historicalAuditStatus": "audited_upstream",
@@ -164,7 +169,7 @@
         "lon": -42.25336
       },
       "coordinateStatusNote": "Coordenada WGS84 confirmada em InventarioINEA2026.xlsx (-21,49539, -42,25336).",
-      "thresholds": [],
+      "retrospectiveThresholds": [],
       "sgbCrosswalkValidated": false,
       "independenceConstraintNote": "Mantida estritamente separada de Santo Antônio de Pádua (INEA 213042120) e Santo Antônio de Pádua II (RHN 58790002); sem eventos históricos atribuídos nesta versão.",
       "historicalAuditStatus": "inventory_only_not_audited",
@@ -278,7 +283,144 @@
       "versionOrDate": "04/03/2026",
       "informationClass": "official_reference",
       "accessStatus": "verified_public",
-      "usageAndRedistribution": "Ato normativo público municipal; registra cronologia oficial da Defesa Civil e leituras INEA (pico de 6,31 m às 14:15 BRT de 28/02/2026)."
+      "usageAndRedistribution": "Ato normativo público municipal; registra cronologia oficial da Defesa Civil e leituras INEA (pico de 6,31 m às 14:15 BRT de 28/02/2026).",
+      "verificationNote": "A revisão independente do Antigravity (PR #62) conferiu três páginas e identificou os horários de transbordamento e saída da cota na p. 1. Acesso direto bloqueado na Cloud (HTTP 403). Tamanho e SHA-256 preservados do inventário anterior."
+    },
+    {
+      "id": "PROV-DECRETO-007-2020",
+      "title": "Decreto Municipal nº 007/2020, de 25 de janeiro de 2020 — Situação de emergência por inundação",
+      "institution": "Prefeitura Municipal de Santo Antônio de Pádua — RJ",
+      "url": "https://www.santoantoniodepadua.rj.gov.br/portal/arquivo/2/2020/01-janeiro/decreto_no_007-20_.pdf",
+      "sha256": null,
+      "sizeBytes": null,
+      "versionOrDate": "25/01/2020 (data do ato)",
+      "informationClass": "official_reference",
+      "accessStatus": "blocked_direct_access",
+      "verificationNote": "Art. 1º, p. 1, segundo a revisão independente do Antigravity registrada na PR #62. Acesso direto bloqueado na Cloud (HTTP 403).",
+      "usageAndRedistribution": "Ato normativo público municipal, referenciado por link institucional."
+    },
+    {
+      "id": "PROV-SGB-SAH-2021",
+      "title": "Relatório Anual do Sistema de Alerta Hidrológico da Bacia do Rio Pomba — 2021",
+      "institution": "Serviço Geológico do Brasil — SGB/CPRM (RIGeo doc/22485)",
+      "url": "https://rigeo.sgb.gov.br/jspui/bitstream/doc/22485/3/RELAT%C3%93RIO_ANUAL_2021_POMBA.pdf",
+      "sha256": null,
+      "sizeBytes": null,
+      "versionOrDate": "2021",
+      "informationClass": "official_reference",
+      "accessStatus": "blocked_direct_access",
+      "verificationNote": "Tabela 1 identifica Santo Antônio de Pádua como a estação 58790002, segundo a revisão independente do Antigravity registrada na PR #62. Acesso direto bloqueado na Cloud (HTTP 403).",
+      "usageAndRedistribution": "Publicação institucional no RIGeo, referenciada por link à fonte oficial."
+    }
+  ],
+  "operationalThresholdReferences": [
+    {
+      "eventId": "HIST-2020-01-25",
+      "stationId": "RHN-58790002",
+      "tableReferenceDate": "2020-01-25",
+      "tableReferenceTime": "08:00",
+      "tableReferenceTimezone": null,
+      "publicationDate": null,
+      "documentaryDiscrepancy": {
+        "openingTextDate": "2019-12-25"
+      },
+      "observedStageCm": 287,
+      "forecastStageCm": 330,
+      "floodThresholdCm": 500,
+      "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20200125_08-20200125%20-%20094752.pdf",
+      "sourcePage": 1,
+      "stationIdentificationProvenanceId": "PROV-SGB-SAH-2021",
+      "validity": "unknown",
+      "verification": "public_indexed_table_text"
+    },
+    {
+      "eventId": "HIST-2020-01-25",
+      "stationId": "RHN-58790002",
+      "tableReferenceDate": "2020-01-27",
+      "tableReferenceTime": "08:00",
+      "tableReferenceTimezone": null,
+      "publicationDate": null,
+      "documentaryDiscrepancy": {
+        "openingTextDate": "2019-12-27"
+      },
+      "observedStageCm": 342,
+      "forecastStageCm": 330,
+      "floodThresholdCm": 500,
+      "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20200127_08-20200127%20-%20092238.pdf",
+      "sourcePage": 1,
+      "stationIdentificationProvenanceId": "PROV-SGB-SAH-2021",
+      "validity": "unknown",
+      "verification": "public_indexed_table_text"
+    },
+    {
+      "eventId": "HIST-2020-01-25",
+      "stationId": "RHN-58790002",
+      "tableReferenceDate": "2020-02-04",
+      "tableReferenceTime": "08:00",
+      "tableReferenceTimezone": null,
+      "publicationDate": null,
+      "documentaryDiscrepancy": {
+        "openingTextDate": "2020-01-04"
+      },
+      "observedStageCm": 270,
+      "forecastStageCm": 330,
+      "floodThresholdCm": 500,
+      "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20200204_08-20200204%20-%20092754.pdf",
+      "sourcePage": 1,
+      "stationIdentificationProvenanceId": "PROV-SGB-SAH-2021",
+      "validity": "unknown",
+      "verification": "public_indexed_table_text"
+    },
+    {
+      "eventId": "HIST-2020-02-13",
+      "stationId": "RHN-58790002",
+      "tableReferenceDate": "2020-02-14",
+      "tableReferenceTime": "22:00",
+      "tableReferenceTimezone": null,
+      "publicationDate": null,
+      "documentaryDiscrepancy": null,
+      "observedStageCm": 404,
+      "forecastStageCm": 442,
+      "floodThresholdCm": 500,
+      "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20200214_22-20200214%20-%20232848.pdf",
+      "sourcePage": 1,
+      "stationIdentificationProvenanceId": "PROV-SGB-SAH-2021",
+      "validity": "unknown",
+      "verification": "public_indexed_table_text"
+    },
+    {
+      "eventId": "HIST-2020-02-28",
+      "stationId": "RHN-58790002",
+      "tableReferenceDate": "2020-03-02",
+      "tableReferenceTime": "08:00",
+      "tableReferenceTimezone": null,
+      "publicationDate": null,
+      "documentaryDiscrepancy": null,
+      "observedStageCm": 264,
+      "forecastStageCm": 270,
+      "floodThresholdCm": 400,
+      "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20200302_08-20200302%20-%20082047.pdf",
+      "sourcePage": 1,
+      "stationIdentificationProvenanceId": "PROV-SGB-SAH-2021",
+      "validity": "unknown",
+      "verification": "public_indexed_table_text"
+    },
+    {
+      "eventId": null,
+      "stationId": "RHN-58790002",
+      "tableReferenceDate": "2021-02-19",
+      "tableReferenceTime": "15:00",
+      "tableReferenceTimezone": null,
+      "publicationDate": null,
+      "documentaryDiscrepancy": null,
+      "observedStageCm": 195,
+      "forecastStageCm": 194,
+      "floodThresholdCm": 310,
+      "sourceUrl": "https://www.sgb.gov.br/sace/boletins/Muriae/20210219_15-20210219%20-%20152924.pdf",
+      "sourcePage": 1,
+      "stationIdentificationProvenanceId": "PROV-SGB-SAH-2021",
+      "validity": "unknown",
+      "verification": "public_indexed_table_text"
     }
   ],
   "events": [
@@ -482,12 +624,12 @@
       "year": 2020,
       "startDateIso": "2020-01-25",
       "endDateIso": "2020-02-08",
-      "windowTimestampNote": "Janela acima de 240 cm em 58790002: 2020-01-25T04:30:00Z a 2020-02-08T06:00:00Z (pico em 26/01/2020 às 14:15 BRT).",
+      "windowTimestampNote": "Janela mesclada em 58790002 (limiar retrospectivo ≥ 240 cm): 2020-01-25T04:30:00Z a 2020-02-08T06:00:00Z (pico em 26/01/2020 às 14:15 BRT).",
       "classification": "documented_urban_flood",
-      "classificationRationale": "Ultrapassou a cota de inundação SGB (398,5 cm telemétrico / 383 cm Tabela 5 SAH-Pomba) com registros de imprensa regional citando atuação da Defesa Civil em áreas atingidas de Pádua em 25–26/01/2020 (evidência jornalística secundária; sem decreto municipal primário localizado no portal).",
+      "classificationRationale": "O art. 1º do Decreto Municipal nº 007/2020 (p. 1) documenta o transbordamento do Rio Pomba e declara situação de emergência por inundação. A classificação se apoia nessa evidência municipal de impacto urbano. O pico de 398,5 cm é uma leitura da régua RHN 58790002.",
       "summary": "Evento prolongado de verão com pico telemétrico de 398,5 cm em 58790002 em 26/01/2020 (14:15 BRT) e alagamentos urbanos registrados.",
       "hydrologicalContext": "Onda de cheia proveniente de Minas Gerais (Cataguases 860,09 cm em 25/01 19:15Z; Barra do Braúna 530,0 cm em 26/01 08:00Z). Em 58790002, a janela mesclada (<= 72 h) abrangeu 337,5 h, com 796 leituras >= 240 cm (199,0 h de suporte amostral nominal).",
-      "urbanImpactSummary": "Reportagens regionais (G1 Norte Fluminense e J3News, 25–26/01/2020) registram Santo Antônio de Pádua entre os municípios atingidos por alagamentos após a cheia do Rio Pomba.",
+      "urbanImpactSummary": "O Decreto Municipal nº 007/2020 identifica bairros atingidos em Santo Antônio de Pádua. Reportagens regionais de 25–26/01/2020 complementam o registro de alagamentos após a cheia do Rio Pomba.",
       "stationObservations": [
         {
           "stationId": "RHN-58790002",
@@ -532,18 +674,19 @@
           "rainWindowNote": "Acumulado telemétrico na janela EVT-20200125-02.",
           "thresholdDurations": [
             {
-              "thresholdLabel": "Acima de Atenção SGB (>= 240 cm)",
+              "thresholdLabel": "Limiar analítico retrospectivo (≥ 240 cm)",
               "thresholdNativeValue": "240 cm",
               "aggregationScope": "single_event",
               "mergedWindowSpanHours": 337.5,
               "readingsAboveCount": 796,
               "nominalSampleSupportHours": 199.0,
               "unaccountedSlotsInWindow": 555,
+              "inferredConsecutiveSampleSpanHours": null,
               "provenContinuousHours": null,
               "aggregateHoursReported": null,
               "includesMergedGapsOrRecessions": true,
               "sourceLabel": "candidate_events.json (EVT-20200125-02)",
-              "note": "Janela mesclada (fusão <= 72 h) de 337.5 h (1351 passos nominais de 15 min), contendo 796 leituras >= 240 cm (199.0 h de suporte amostral nominal) e 555 passos (138.75 h nominais) abaixo do limiar ou sem medição. Duração contínua sem recessões/lacunas não comprovada sem série bruta (BLOCKED_LOCAL_DATA)."
+              "note": null
             }
           ],
           "coveragePct": null,
@@ -677,6 +820,21 @@
       ],
       "documentaryEvidence": [
         {
+          "id": "DOC-2020-JAN-DECRETO",
+          "kind": "municipal_decree",
+          "title": "Decreto Municipal nº 007/2020, de 25 de janeiro de 2020 — Situação de emergência por inundação",
+          "authorOrInstitution": "Prefeitura Municipal de Santo Antônio de Pádua — RJ",
+          "publishedDate": null,
+          "documentDate": "2020-01-25",
+          "provenanceId": "PROV-DECRETO-007-2020",
+          "url": "https://www.santoantoniodepadua.rj.gov.br/portal/arquivo/2/2020/01-janeiro/decreto_no_007-20_.pdf",
+          "sha256": null,
+          "locationDescription": "Santo Antônio de Pádua, RJ",
+          "summary": "Art. 1º (p. 1) documenta o transbordamento do Rio Pomba, declara situação de emergência por inundação e identifica bairros atingidos.",
+          "usageRights": "Ato normativo público municipal, referenciado por link institucional.",
+          "photoAttribution": null
+        },
+        {
           "id": "DOC-2020-JAN-G1",
           "kind": "press_report",
           "title": "Chega a 6 mil o número de desalojados ou desabrigados em enchentes no Norte e Noroeste do RJ",
@@ -704,14 +862,15 @@
         }
       ],
       "keyDivergencesAndCaveats": [
-        "Divergência de 15,5 cm em 58790002 entre o pico telemétrico de 15 min (398,5 cm) e a Tabela 5 do SAH-Pomba 2024 (383 cm)."
+        "Divergência de 15,5 cm em 58790002 entre o pico telemétrico de 15 min (398,5 cm) e a Tabela 5 do SAH-Pomba 2024 (383 cm).",
+        "A evidência municipal de impacto urbano não estabelece correspondência com uma mancha SGB específica."
       ],
       "controlPointIds": [
         "CP-MONSENHOR-DINIZ",
         "CP-ILHA-CONVIVENCIA"
       ],
       "primaryStationId": "RHN-58790002",
-      "documentaryBasisLevel": "secondary_press_citing_civil_defense"
+      "documentaryBasisLevel": "primary_official_act_and_report"
     },
     {
       "id": "HIST-2020-02-13",
@@ -721,10 +880,10 @@
       "year": 2020,
       "startDateIso": "2020-02-13",
       "endDateIso": "2020-02-19",
-      "windowTimestampNote": "Janela acima de 240 cm em 58790002: 2020-02-13T09:15:00Z a 2020-02-19T07:30:00Z (pico em 15/02/2020 às 07:30 BRT).",
+      "windowTimestampNote": "Janela mesclada em 58790002 (limiar retrospectivo ≥ 240 cm): 2020-02-13T09:15:00Z a 2020-02-19T07:30:00Z (pico em 15/02/2020 às 07:30 BRT).",
       "classification": "elevated_hydrological_event",
       "classificationRationale": "Apesar de atingir 408,0 cm telemétrico (407 cm Tabela 5 SAH-Pomba), não foram localizados decretos municipais, boletins da Defesa Civil ou reportagens independentes comprovando inundação urbana de ruas em Pádua entre 13 e 19/02/2020.",
-      "summary": "Quarta maior cheia pós-2001 na régua 58790002 (408,0 cm telemétrico; 407 cm Tabela 5 SAH-Pomba), classificada como evento hidrológico elevado por ausência de evidência documental primária de inundação urbana.",
+      "summary": "Cheia na régua RHN 58790002 (408,0 cm na telemetria e 407 cm na Tabela 5 do SAH-Pomba), classificada como evento hidrológico elevado pela ausência de evidência documental de inundação urbana localizada na auditoria.",
       "hydrologicalContext": "Impulsionado por onda de cheia de Cataguases (823,42 cm em 14/02 09:45Z) e 104,8 mm de chuva local em Pádua.",
       "urbanImpactSummary": null,
       "stationObservations": [
@@ -763,18 +922,19 @@
           "rainWindowNote": null,
           "thresholdDurations": [
             {
-              "thresholdLabel": "Acima de Atenção SGB (>= 240 cm)",
+              "thresholdLabel": "Limiar analítico retrospectivo (≥ 240 cm)",
               "thresholdNativeValue": "240 cm",
               "aggregationScope": "single_event",
               "mergedWindowSpanHours": 142.25,
               "readingsAboveCount": 467,
               "nominalSampleSupportHours": 116.75,
               "unaccountedSlotsInWindow": 103,
+              "inferredConsecutiveSampleSpanHours": null,
               "provenContinuousHours": null,
               "aggregateHoursReported": null,
               "includesMergedGapsOrRecessions": true,
               "sourceLabel": "candidate_events.json (EVT-20200213-03)",
-              "note": "Janela mesclada (fusão <= 72 h) de 142.25 h (570 passos nominais de 15 min), contendo 467 leituras >= 240 cm (116.75 h de suporte amostral nominal) e 103 passos (25.75 h nominais) abaixo do limiar ou sem medição. Duração contínua sem recessões/lacunas não comprovada sem série bruta (BLOCKED_LOCAL_DATA)."
+              "note": null
             }
           ],
           "coveragePct": null,
@@ -889,7 +1049,7 @@
         }
       ],
       "keyDivergencesAndCaveats": [
-        "Caso exemplar de separação entre cota hidrológica alta (408 cm > 310 cm) e confirmação documental urbana.",
+        "A tabela do boletim com referência de 14/02/2020 às 22h registra um limiar operacional de 500 cm, distinto do pico observado. A vigência permanece desconhecida.",
         "Barra do Braúna (58788600) teve 50,3% de falhas de transmissão durante o evento, sendo bloqueada para comparações."
       ],
       "controlPointIds": [
@@ -907,11 +1067,11 @@
       "year": 2020,
       "startDateIso": "2020-02-28",
       "endDateIso": "2020-03-08",
-      "windowTimestampNote": "Janela acima de 240 cm em 58790002: 2020-02-28T09:00:00Z a 2020-03-08T05:00:00Z (pico em 06/03/2020 às 17:30 BRT).",
+      "windowTimestampNote": "Janela mesclada em 58790002 (limiar retrospectivo ≥ 240 cm): 2020-02-28T09:00:00Z a 2020-03-08T05:00:00Z (pico em 06/03/2020 às 17:30 BRT).",
       "classification": "elevated_hydrological_event",
-      "classificationRationale": "Superou a cota de inundação da régua 58790002 (369,0 cm telemétrico / 372 cm Tabela 5 SAH-Pomba), sem registro documental confirmado de inundação de ruas.",
+      "classificationRationale": "O pico de 369,0 cm na telemetria (372 cm na Tabela 5 do SAH-Pomba) caracteriza um pulso hidrológico elevado na régua RHN 58790002. A auditoria não localizou confirmação documental de inundação de ruas para o período.",
       "summary": "Terceiro pulso elevado do verão de 2020 em Santo Antônio de Pádua II, alcançando 369,0 cm na telemetria (372 cm no ranking do SGB) em 06/03/2020.",
-      "hydrologicalContext": "Propagação de cheia com pico de 758,39 cm em Cataguases e 483,0 cm em Barra do Braúna, mantendo 58790002 continuamente acima de 240 cm por 212,0 h comprovadas (849 leituras consecutivas de 15 min, suporte nominal 212,25 h).",
+      "hydrologicalContext": "Propagação de cheia com pico de 758,39 cm em Cataguases e 483,0 cm em Barra do Braúna. Na régua RHN 58790002, os metadados contabilizam 849 leituras ≥ 240 cm em uma janela de 212 h, compatíveis com a cadência nominal de 15 minutos.",
       "urbanImpactSummary": null,
       "stationObservations": [
         {
@@ -949,22 +1109,23 @@
           "rainWindowNote": null,
           "thresholdDurations": [
             {
-              "thresholdLabel": "Acima de Atenção SGB (>= 240 cm)",
+              "thresholdLabel": "Limiar analítico retrospectivo (≥ 240 cm)",
               "thresholdNativeValue": "240 cm",
               "aggregationScope": "single_event",
               "mergedWindowSpanHours": 212.0,
               "readingsAboveCount": 849,
               "nominalSampleSupportHours": 212.25,
               "unaccountedSlotsInWindow": 0,
-              "provenContinuousHours": 212.0,
+              "inferredConsecutiveSampleSpanHours": 212.0,
+              "provenContinuousHours": null,
               "aggregateHoursReported": null,
               "includesMergedGapsOrRecessions": false,
               "sourceLabel": "candidate_events.json (EVT-20200228-04)",
-              "note": "Excursão contínua comprovada: 849 leituras consecutivas de 15 min preenchem 100% dos 849 passos da janela (212.25 h de suporte amostral nominal, 0 lacunas ou recessões internas)."
+              "note": null
             }
           ],
-          "coveragePct": 100,
-          "qualitySummary": "Série contínua verificada em 58790002.",
+          "coveragePct": null,
+          "qualitySummary": "Os metadados indicam preenchimento da cadência nominal. A sequência de instantes ainda depende de conferência na série original.",
           "gapsAndInconsistencies": [],
           "verticalReferenceLabel": "Escala RHN 58790002 (zero 79,709 m hgeoHNOR_IMBITUBA em set/2024; continuidade geodésica em 2020 não confirmada)",
           "seriesAvailability": "blocked_local_data",
@@ -1087,11 +1248,11 @@
       "year": 2022,
       "startDateIso": "2022-01-08",
       "endDateIso": "2022-01-14",
-      "windowTimestampNote": "Janela acima de 240 cm em 58790002: 2022-01-08T11:45:00Z a 2022-01-14T21:30:00Z. Pico INEA às 04:15 BRT e pico SGB/RHN às 07:00 BRT de 11/01/2022.",
+      "windowTimestampNote": "Janela mesclada em 58790002 (limiar retrospectivo ≥ 240 cm): 2022-01-08T11:45:00Z a 2022-01-14T21:30:00Z. Pico INEA às 04:15 BRT e pico SGB/RHN às 07:00 BRT de 11/01/2022.",
       "classification": "documented_urban_flood",
       "classificationRationale": "Confirmada por telemetria das 4 estações, Decreto Municipal nº 004/2022 (COBRADE 1.2.1.0.0), Relatório SAH-Pomba 2022, dissertação acadêmica (Simiqueli, 2024) e fotografia identificada.",
       "summary": "Terceira maior cheia pós-2001 em Santo Antônio de Pádua: 423,0 cm na telemetria de 58790002 (425 cm SAH-Pomba) e 6,452 m no INEA em 11/01/2022, motivando o Decreto Municipal nº 004/2022.",
-      "hydrologicalContext": "Chuva local de 168,4 mm somada à onda de montante (Cataguases 762,0 cm; Barra do Braúna 528,0 cm 8 h antes do pico em Pádua II), com 153,75 h contínuas comprovadas acima de 240 cm (616 leituras sem lacunas).",
+      "hydrologicalContext": "Chuva local de 168,4 mm somada à onda de montante (Cataguases 762,0 cm; Barra do Braúna 528,0 cm 8 h antes do pico em Pádua II), com 616 leituras ≥ 240 cm compatíveis com a cadência nominal em uma janela de 153,75 h segundo os metadados.",
       "urbanImpactSummary": "Transbordamento iniciado às 13h BRT de 09/01/2022 (5,04 m INEA), tomando ruas em diversos bairros, com gabinete de crise, restrição a caminhões e Decreto Municipal nº 004/2022.",
       "stationObservations": [
         {
@@ -1137,18 +1298,19 @@
           "rainWindowNote": null,
           "thresholdDurations": [
             {
-              "thresholdLabel": "Acima de Atenção SGB (>= 240 cm)",
+              "thresholdLabel": "Limiar analítico retrospectivo (≥ 240 cm)",
               "thresholdNativeValue": "240 cm",
               "aggregationScope": "single_event",
               "mergedWindowSpanHours": 153.75,
               "readingsAboveCount": 616,
               "nominalSampleSupportHours": 154.0,
               "unaccountedSlotsInWindow": 0,
-              "provenContinuousHours": 153.75,
+              "inferredConsecutiveSampleSpanHours": 153.75,
+              "provenContinuousHours": null,
               "aggregateHoursReported": null,
               "includesMergedGapsOrRecessions": false,
               "sourceLabel": "candidate_events.json (EVT-20220108-11)",
-              "note": "Excursão contínua comprovada: 616 leituras consecutivas de 15 min preenchem 100% dos 616 passos da janela (154.0 h de suporte amostral nominal, 0 lacunas ou recessões internas)."
+              "note": null
             },
             {
               "thresholdLabel": "Soma sazonal acima de Inundação SGB (>= 310 cm em jan–fev/2022)",
@@ -1158,6 +1320,7 @@
               "readingsAboveCount": null,
               "nominalSampleSupportHours": null,
               "unaccountedSlotsInWindow": null,
+              "inferredConsecutiveSampleSpanHours": null,
               "provenContinuousHours": null,
               "aggregateHoursReported": 246,
               "includesMergedGapsOrRecessions": true,
@@ -1165,8 +1328,8 @@
               "note": "Agregado anual/sazonal somando os eventos de janeiro e fevereiro de 2022; NÃO representa duração individual de HIST-2022-01-08 e é bloqueado em comparações entre eventos."
             }
           ],
-          "coveragePct": 100,
-          "qualitySummary": "Série telemétrica e convencional sem lacunas na janela de 08–14/01/2022.",
+          "coveragePct": null,
+          "qualitySummary": "Os metadados indicam preenchimento da cadência nominal. A sequência de instantes ainda depende de conferência na série original.",
           "gapsAndInconsistencies": [],
           "verticalReferenceLabel": "Escala RHN 58790002 (zero 79,709 m hgeoHNOR_IMBITUBA em set/2024; continuidade geodésica em 2022 não confirmada)",
           "seriesAvailability": "blocked_local_data",
@@ -1382,9 +1545,9 @@
       "year": 2022,
       "startDateIso": "2022-02-04",
       "endDateIso": "2022-02-27",
-      "windowTimestampNote": "Janela mesclada acima de 240 cm em 58790002: 2022-02-04T06:15:00Z a 2022-02-27T18:15:00Z (inclui lacuna de 23,25 h em 10–11/02). Pico em 16/02/2022 às 12:45 BRT.",
+      "windowTimestampNote": "Janela mesclada em 58790002 (limiar retrospectivo ≥ 240 cm): 2022-02-04T06:15:00Z a 2022-02-27T18:15:00Z (inclui lacuna de 23,25 h em 10–11/02). Pico em 16/02/2022 às 12:45 BRT.",
       "classification": "documented_urban_flood",
-      "classificationRationale": "Superou simultaneamente a cota de inundação SGB (365,0 cm) e a cota de transbordo INEA (5,516 m), com situação de emergência e vias alagadas reportadas pela imprensa citando nota da SEDEC-RJ (CNN Brasil, 11/02/2022; decreto municipal específico de fev/2022 não localizado no portal oficial).",
+      "classificationRationale": "A telemetria registrou 365,0 cm na RHN 58790002 e 5,516 m na régua INEA. A imprensa reportou situação de emergência e vias alagadas citando nota da SEDEC-RJ (CNN Brasil, 11/02/2022). Não foi localizado decreto municipal específico para o evento.",
       "summary": "Segundo episódio de extravasamento do verão de 2022: 365,0 cm em 58790002 e 5,516 m no INEA em 16/02/2022 (janela mesclada de 564,0 h com 1.444 leituras >= 240 cm / 361,0 h de suporte amostral nominal e lacuna de 23,25 h).",
       "hydrologicalContext": "Bacia saturada desde janeiro com repiques ao longo de 23 dias (chuva local 89,4 mm; Cataguases 644,0 cm; Barra do Braúna 473,0 cm).",
       "urbanImpactSummary": "Nota da Secretaria de Estado de Defesa Civil (SEDEC-RJ, CNN Brasil em 11/02/2022) inclui Santo Antônio de Pádua entre os cinco municípios em situação de emergência com apoio estadual.",
@@ -1415,18 +1578,19 @@
           "rainWindowNote": null,
           "thresholdDurations": [
             {
-              "thresholdLabel": "Acima de Atenção SGB (>= 240 cm)",
+              "thresholdLabel": "Limiar analítico retrospectivo (≥ 240 cm)",
               "thresholdNativeValue": "240 cm",
               "aggregationScope": "single_event",
               "mergedWindowSpanHours": 564.0,
               "readingsAboveCount": 1444,
               "nominalSampleSupportHours": 361.0,
               "unaccountedSlotsInWindow": 813,
+              "inferredConsecutiveSampleSpanHours": null,
               "provenContinuousHours": null,
               "aggregateHoursReported": null,
               "includesMergedGapsOrRecessions": true,
               "sourceLabel": "candidate_events.json (EVT-20220204-12)",
-              "note": "Janela mesclada (fusão <= 72 h) de 564.0 h (2257 passos nominais de 15 min), contendo 1444 leituras >= 240 cm (361.0 h de suporte amostral nominal) e 813 passos (203.25 h nominais) abaixo do limiar ou sem medição. Inclui lacuna telemétrica documentada de 23,25 h em 10–11/02/2022. Duração contínua sem recessões/lacunas não comprovada sem série bruta (BLOCKED_LOCAL_DATA)."
+              "note": "Lacuna telemétrica de 23,25 h registrada em 10–11/02/2022."
             }
           ],
           "coveragePct": null,
@@ -1612,7 +1776,7 @@
       "year": 2023,
       "startDateIso": "2022-12-31",
       "endDateIso": "2023-01-16",
-      "windowTimestampNote": "Janela acima de 240 cm em 58790002: 2022-12-31T19:45:00Z a 2023-01-16T06:30:00Z. Patamar máximo de 428,0 cm entre 09:45 e 13:45 BRT de 08/01/2023, com repique de 396 cm em 12/01/2023.",
+      "windowTimestampNote": "Janela mesclada em 58790002 (limiar retrospectivo ≥ 240 cm): 2022-12-31T19:45:00Z a 2023-01-16T06:30:00Z. Patamar máximo de 428,0 cm entre 09:45 e 13:45 BRT de 08/01/2023, com repique de 396 cm em 12/01/2023.",
       "classification": "documented_urban_flood",
       "classificationRationale": "Ampla inundação urbana e tributária (Rio Pomba + Rio Pirapetinga), documentada pelo Decreto Municipal nº 002/2023, relatórios SGB 2023/2024, Defesa Civil (6.800 desalojados, >15.000 afetados) e fotografia aérea na Praça Pereira Lima.",
       "summary": "Segunda maior enchente pós-2001 em Pádua: 428,0 cm na série telemétrica/diária SGB (431 cm no relatório de mancha SGB 2024) e 1.287,9 m³/s em 08/01/2023, enquanto o INEA sofreu pane de memória de 01 a 18/01/2023.",
@@ -1662,18 +1826,19 @@
           "rainWindowNote": null,
           "thresholdDurations": [
             {
-              "thresholdLabel": "Acima de Atenção SGB (>= 240 cm)",
+              "thresholdLabel": "Limiar analítico retrospectivo (≥ 240 cm)",
               "thresholdNativeValue": "240 cm",
               "aggregationScope": "single_event",
               "mergedWindowSpanHours": 370.75,
               "readingsAboveCount": 1162,
               "nominalSampleSupportHours": 290.5,
               "unaccountedSlotsInWindow": 322,
+              "inferredConsecutiveSampleSpanHours": null,
               "provenContinuousHours": null,
               "aggregateHoursReported": null,
               "includesMergedGapsOrRecessions": true,
               "sourceLabel": "candidate_events.json (EVT-20221231-27)",
-              "note": "Janela mesclada (fusão <= 72 h) de 370.75 h (1484 passos nominais de 15 min), contendo 1162 leituras >= 240 cm (290.5 h de suporte amostral nominal) e 322 passos (80.5 h nominais) abaixo do limiar ou sem medição. Duração contínua sem recessões/lacunas não comprovada sem série bruta (BLOCKED_LOCAL_DATA)."
+              "note": null
             },
             {
               "thresholdLabel": "Soma anual acima de Inundação SGB (>= 310 cm no ciclo 2022/2023)",
@@ -1683,6 +1848,7 @@
               "readingsAboveCount": null,
               "nominalSampleSupportHours": null,
               "unaccountedSlotsInWindow": null,
+              "inferredConsecutiveSampleSpanHours": null,
               "provenContinuousHours": null,
               "aggregateHoursReported": 188,
               "includesMergedGapsOrRecessions": true,
@@ -1901,9 +2067,9 @@
       "year": 2023,
       "startDateIso": "2023-01-21",
       "endDateIso": "2023-01-27",
-      "windowTimestampNote": "Janela acima de 240 cm em 58790002: 2023-01-21T03:30:00Z a 2023-01-27T10:45:00Z. Pico INEA às 10:30 BRT e pico SGB às 11:45 BRT de 26/01/2023.",
+      "windowTimestampNote": "Janela mesclada em 58790002 (limiar retrospectivo ≥ 240 cm): 2023-01-21T03:30:00Z a 2023-01-27T10:45:00Z. Pico INEA às 10:30 BRT e pico SGB às 11:45 BRT de 26/01/2023.",
       "classification": "elevated_hydrological_event",
-      "classificationRationale": "Superou brevemente 310 cm SGB (337,0 cm) e 5,00 m INEA (5,238 m) após o reset do modem INEA em 18/01/2023, sem novo decreto ou relato independente de inundação urbana.",
+      "classificationRationale": "Na comparação retrospectiva com as referências das próprias réguas, foram observados 337,0 cm em RHN 58790002 e 5,238 m no INEA após o reset do modem em 18/01/2023. A auditoria não localizou novo decreto ou relato independente de inundação urbana.",
       "summary": "Segundo pulso de janeiro de 2023 (337,0 cm em 58790002 e 5,238 m no INEA em 26/01/2023), essencial para não confundir o máximo aparente da planilha INEA de 2023 com a cheia de 08/01/2023.",
       "hydrologicalContext": "Chuva local de 111,4 mm e pulso de 583,45 cm em Cataguases; Barra do Braúna permaneceu em flatline (92,4%).",
       "urbanImpactSummary": null,
@@ -1934,18 +2100,19 @@
           "rainWindowNote": null,
           "thresholdDurations": [
             {
-              "thresholdLabel": "Acima de Atenção SGB (>= 240 cm)",
+              "thresholdLabel": "Limiar analítico retrospectivo (≥ 240 cm)",
               "thresholdNativeValue": "240 cm",
               "aggregationScope": "single_event",
               "mergedWindowSpanHours": 151.25,
               "readingsAboveCount": 304,
               "nominalSampleSupportHours": 76.0,
               "unaccountedSlotsInWindow": 302,
+              "inferredConsecutiveSampleSpanHours": null,
               "provenContinuousHours": null,
               "aggregateHoursReported": null,
               "includesMergedGapsOrRecessions": true,
               "sourceLabel": "candidate_events.json (EVT-20230121-28)",
-              "note": "Janela mesclada (fusão <= 72 h) de 151.25 h (606 passos nominais de 15 min), contendo 304 leituras >= 240 cm (76.0 h de suporte amostral nominal) e 302 passos (75.5 h nominais) abaixo do limiar ou sem medição. Duração contínua sem recessões/lacunas não comprovada sem série bruta (BLOCKED_LOCAL_DATA)."
+              "note": null
             }
           ],
           "coveragePct": null,
@@ -2106,10 +2273,10 @@
       "year": 2025,
       "startDateIso": "2025-12-17",
       "endDateIso": "2025-12-19",
-      "windowTimestampNote": "Janela acima de 240 cm em 58790002: 2025-12-17T22:30:00Z a 2025-12-19T14:15:00Z (pico em 18/12/2025 às 12:15 BRT).",
+      "windowTimestampNote": "Janela mesclada em 58790002 (limiar retrospectivo ≥ 240 cm): 2025-12-17T22:30:00Z a 2025-12-19T14:15:00Z (pico em 18/12/2025 às 12:15 BRT).",
       "classification": "elevated_hydrological_event",
-      "classificationRationale": "Tangenciou o limiar nominal de inundação SGB (310,76 cm telemétrico; 312,0 cm diário), sem registros documentais de alagamento urbano.",
-      "summary": "Pulso rápido de 39,75 h contínuas comprovadas acima de atenção (160 leituras de 15 min) em dezembro de 2025 que tangenciou 310 cm em 58790002 (310,76 cm).",
+      "classificationRationale": "Pico próximo à referência retrospectiva de inundação SGB de 310 cm (310,76 cm na telemetria e 312,0 cm no máximo diário). A auditoria não localizou confirmação documental de inundação urbana.",
+      "summary": "Pulso em dezembro de 2025 com 160 leituras ≥ 240 cm em uma janela de 39,75 h segundo os metadados. A régua RHN 58790002 registrou pico de 310,76 cm.",
       "hydrologicalContext": "Propagação rápida desde Cataguases (514,41 cm) e Barra do Braúna (381,0 cm) com 58,0 mm de chuva local.",
       "urbanImpactSummary": null,
       "stationObservations": [
@@ -2149,22 +2316,23 @@
           "rainWindowNote": null,
           "thresholdDurations": [
             {
-              "thresholdLabel": "Acima de Atenção SGB (>= 240 cm)",
+              "thresholdLabel": "Limiar analítico retrospectivo (≥ 240 cm)",
               "thresholdNativeValue": "240 cm",
               "aggregationScope": "single_event",
               "mergedWindowSpanHours": 39.75,
               "readingsAboveCount": 160,
               "nominalSampleSupportHours": 40.0,
               "unaccountedSlotsInWindow": 0,
-              "provenContinuousHours": 39.75,
+              "inferredConsecutiveSampleSpanHours": 39.75,
+              "provenContinuousHours": null,
               "aggregateHoursReported": null,
               "includesMergedGapsOrRecessions": false,
               "sourceLabel": "candidate_events.json (EVT-20251217-36)",
-              "note": "Excursão contínua comprovada: 160 leituras consecutivas de 15 min preenchem 100% dos 160 passos da janela (40.0 h de suporte amostral nominal, 0 lacunas ou recessões internas)."
+              "note": null
             }
           ],
-          "coveragePct": 100,
-          "qualitySummary": "100% de cobertura telemétrica na janela do evento.",
+          "coveragePct": null,
+          "qualitySummary": "Os metadados indicam preenchimento da cadência nominal. A sequência de instantes ainda depende de conferência na série original.",
           "gapsAndInconsistencies": [],
           "verticalReferenceLabel": "Escala RHN 58790002 (zero 79,709 m hgeoHNOR_IMBITUBA em set/2024; continuidade geodésica em 2025 não confirmada)",
           "seriesAvailability": "blocked_local_data",
@@ -2284,15 +2452,15 @@
     {
       "id": "HIST-2026-02-05",
       "candidateEventId": "EVT-20260205-37",
-      "title": "Pulso de Alerta SGB no início de fevereiro de 2026 (sem transbordo)",
+      "title": "Pulso hidrológico elevado no início de fevereiro de 2026 (294,7 cm)",
       "periodLabel": "Fevereiro de 2026 (1º pulso)",
       "year": 2026,
       "startDateIso": "2026-02-05",
       "endDateIso": "2026-02-11",
-      "windowTimestampNote": "Janela acima de 240 cm em 58790002: 2026-02-05T23:15:00Z a 2026-02-11T00:45:00Z (pico em 09/02/2026 às 20:45 BRT).",
+      "windowTimestampNote": "Janela mesclada em 58790002 (limiar retrospectivo ≥ 240 cm): 2026-02-05T23:15:00Z a 2026-02-11T00:45:00Z (pico em 09/02/2026 às 20:45 BRT).",
       "classification": "elevated_hydrological_event",
-      "classificationRationale": "Atingiu Alerta SGB (294,7 cm >= 275 cm), permanecendo abaixo de 310 cm e abaixo da menor mancha oficial SGB (300 cm).",
-      "summary": "Evento chuvoso local intenso (152,0 mm em Pádua) que elevou o Rio Pomba até 294,7 cm em 09/02/2026 sem atingir inundação, saturando a bacia antes da cheia do fim do mês.",
+      "classificationRationale": "O pico de 294,7 cm ficou entre os limiares retrospectivos de 275 e 310 cm e abaixo da menor cota modelada pelo SGB (300 cm). A auditoria não localizou confirmação documental de inundação urbana.",
+      "summary": "Chuva local de 152,0 mm em Pádua acompanhou a elevação do Rio Pomba até 294,7 cm em 09/02/2026.",
       "hydrologicalContext": "Forçante local/intermediária (152,0 mm em Pádua vs. 403,84 cm em Cataguases e 335,0 cm em Barra do Braúna).",
       "urbanImpactSummary": null,
       "stationObservations": [
@@ -2322,22 +2490,23 @@
           "rainWindowNote": null,
           "thresholdDurations": [
             {
-              "thresholdLabel": "Acima de Atenção SGB (>= 240 cm)",
+              "thresholdLabel": "Limiar analítico retrospectivo (≥ 240 cm)",
               "thresholdNativeValue": "240 cm",
               "aggregationScope": "single_event",
               "mergedWindowSpanHours": 121.5,
               "readingsAboveCount": 357,
               "nominalSampleSupportHours": 89.25,
               "unaccountedSlotsInWindow": 130,
+              "inferredConsecutiveSampleSpanHours": null,
               "provenContinuousHours": null,
               "aggregateHoursReported": null,
               "includesMergedGapsOrRecessions": true,
               "sourceLabel": "candidate_events.json (EVT-20260205-37)",
-              "note": "Janela mesclada (fusão <= 72 h) de 121.5 h (487 passos nominais de 15 min), contendo 357 leituras >= 240 cm (89.25 h de suporte amostral nominal) e 130 passos (32.5 h nominais) abaixo do limiar ou sem medição. Duração contínua sem recessões/lacunas não comprovada sem série bruta (BLOCKED_LOCAL_DATA)."
+              "note": null
             }
           ],
           "coveragePct": null,
-          "qualitySummary": "Série telemétrica contínua em fevereiro de 2026.",
+          "qualitySummary": "Pico telemétrico registrado em 09/02/2026. A janela mesclada contém passos abaixo do limiar ou sem medição.",
           "gapsAndInconsistencies": [],
           "verticalReferenceLabel": "Escala RHN 58790002 (zero 79,709 m hgeoHNOR_IMBITUBA em set/2024; continuidade em 2026 não confirmada)",
           "seriesAvailability": "blocked_local_data",
@@ -2459,10 +2628,10 @@
       "year": 2026,
       "startDateIso": "2026-02-25",
       "endDateIso": "2026-03-02",
-      "windowTimestampNote": "Janela acima de 240 cm em 58790002: 2026-02-25T11:15:00Z a 2026-03-02T02:45:00Z. No INEA (Decreto nº 025/2026): transbordo às 23:30 BRT de 26/02, pico de 6,314 m às 14:15 BRT de 28/02 (17:15 GMT) e saída às 14:00 BRT de 01/03/2026.",
+      "windowTimestampNote": "Janela mesclada em 58790002 (limiar retrospectivo ≥ 240 cm): 2026-02-25T11:15:00Z a 2026-03-02T02:45:00Z. Para o INEA, o catálogo anterior cita o Decreto nº 025/2026: transbordo às 23:30 BRT de 26/02, pico de 6,314 m às 14:15 BRT de 28/02 (17:15 GMT) e saída às 14:00 BRT de 01/03/2026.",
       "classification": "documented_urban_flood",
       "classificationRationale": "Cobertura convergente nas 4 estações auditadas somada ao Decreto Municipal nº 025/2026 (FIDE RJ-F-3304706-12100-20260226) e cobertura jornalística verificada.",
-      "summary": "Enchente severa mais recente de Santo Antônio de Pádua: 412,0 cm em 58790002 às 15:30 BRT de 28/02/2026 e 6,314 m no INEA às 14:15 BRT (38,5 h contínuas acima do transbordo INEA documentadas no Decreto nº 025/2026).",
+      "summary": "Enchente documentada em Santo Antônio de Pádua. O catálogo registra 412,0 cm em RHN 58790002 às 15:30 BRT de 28/02/2026 e 6,314 m na estação INEA às 14:15 BRT.",
       "hydrologicalContext": "Onda expressiva da Zona da Mata mineira (Cataguases atingiu 815,99 cm / 1.166,25 m³/s em 27/02 22:00Z; Barra do Braúna 560,0 cm / 1.017,74 m³/s em 28/02 15:00Z) combinada a 61,0 mm de chuva local. Em 58790002, janela mesclada de 111,5 h com 443 leituras >= 240 cm (110,75 h de suporte amostral nominal).",
       "urbanImpactSummary": "Situação de Emergência Nível II declarada pelo Decreto Municipal nº 025/2026 (180 dias, protocolo S2ID RJ-F-3304706-12100-20260226), com alagamento extenso de vias urbanas.",
       "stationObservations": [
@@ -2492,22 +2661,23 @@
           "rainWindowNote": null,
           "thresholdDurations": [
             {
-              "thresholdLabel": "Acima de Atenção SGB (>= 240 cm)",
+              "thresholdLabel": "Limiar analítico retrospectivo (≥ 240 cm)",
               "thresholdNativeValue": "240 cm",
               "aggregationScope": "single_event",
               "mergedWindowSpanHours": 111.5,
               "readingsAboveCount": 443,
               "nominalSampleSupportHours": 110.75,
               "unaccountedSlotsInWindow": 4,
+              "inferredConsecutiveSampleSpanHours": null,
               "provenContinuousHours": null,
               "aggregateHoursReported": null,
               "includesMergedGapsOrRecessions": true,
               "sourceLabel": "candidate_events.json (EVT-20260225-38)",
-              "note": "Janela mesclada (fusão <= 72 h) de 111.5 h (447 passos nominais de 15 min), contendo 443 leituras >= 240 cm (110.75 h de suporte amostral nominal) e 4 passos (1.0 h nominais) abaixo do limiar ou sem medição. Duração contínua sem recessões/lacunas não comprovada sem série bruta (BLOCKED_LOCAL_DATA)."
+              "note": null
             }
           ],
           "coveragePct": null,
-          "qualitySummary": "Série telemétrica contínua sem lacunas na janela de 25/02 a 02/03/2026.",
+          "qualitySummary": "Pico de 412,0 cm registrado em 28/02/2026. A janela mesclada tem 4 passos não contabilizados como leituras acima do limiar.",
           "gapsAndInconsistencies": [],
           "verticalReferenceLabel": "Escala RHN 58790002 (zero 79,709 m hgeoHNOR_IMBITUBA em set/2024; continuidade em 2026 não confirmada)",
           "seriesAvailability": "blocked_local_data",
@@ -2555,18 +2725,31 @@
           "rainWindowNote": null,
           "thresholdDurations": [
             {
-              "thresholdLabel": "Acima de Transbordo INEA (>= 5,00 m)",
+              "thresholdLabel": "Transbordo INEA (≥ 5,00 m)",
               "thresholdNativeValue": "5,00 m",
               "aggregationScope": "single_event",
-              "mergedWindowSpanHours": 38.5,
+              "mergedWindowSpanHours": null,
               "readingsAboveCount": null,
               "nominalSampleSupportHours": null,
-              "unaccountedSlotsInWindow": 0,
-              "provenContinuousHours": 38.5,
+              "unaccountedSlotsInWindow": null,
+              "provenContinuousHours": null,
               "aggregateHoursReported": null,
               "includesMergedGapsOrRecessions": false,
-              "sourceLabel": "Decreto Municipal nº 025/2026 (26/02 23:30 BRT a 01/03 14:00 BRT)",
-              "note": "Excursão contínua documentada pela Defesa Civil no Decreto nº 025/2026 em período com 100% de cobertura na planilha GMT do INEA."
+              "sourceLabel": "Catálogo anterior e cronologia municipal",
+              "note": "A série original está indisponível nesta rodada para examinar a continuidade física.",
+              "inferredConsecutiveSampleSpanHours": null,
+              "legacyDurationAttribution": {
+                "hours": 38.5,
+                "source": "prior_catalog",
+                "originalSourceStatus": "unconfirmed"
+              },
+              "documentedTimeInterval": {
+                "overflowAt": "2026-02-26T23:30:00-03:00",
+                "belowThresholdAt": "2026-03-01T14:00:00-03:00",
+                "sourceProvenanceId": "PROV-DECRETO-025-2026",
+                "sourceLabel": "Decreto Municipal nº 025/2026",
+                "sourcePage": 1
+              }
             }
           ],
           "coveragePct": 100,
@@ -2741,15 +2924,15 @@
     {
       "id": "HIST-2026-03-14",
       "candidateEventId": "EVT-20260314-39",
-      "title": "Pulso de Alerta SGB em meados de março de 2026 (298,0 cm)",
+      "title": "Pulso hidrológico elevado em meados de março de 2026 (298,0 cm)",
       "periodLabel": "Março de 2026 (1º repique)",
       "year": 2026,
       "startDateIso": "2026-03-14",
       "endDateIso": "2026-03-15",
-      "windowTimestampNote": "Janela acima de 240 cm em 58790002: 2026-03-14T14:30:00Z a 2026-03-15T13:00:00Z (pico em 14/03/2026 às 23:45 BRT).",
+      "windowTimestampNote": "Janela mesclada em 58790002 (limiar retrospectivo ≥ 240 cm): 2026-03-14T14:30:00Z a 2026-03-15T13:00:00Z (pico em 14/03/2026 às 23:45 BRT).",
       "classification": "elevated_hydrological_event",
-      "classificationRationale": "Atingiu Alerta SGB (298,0 cm >= 275 cm), permanecendo abaixo de 310 cm e sem inundação urbana.",
-      "summary": "Primeiro repique de março de 2026 na régua 58790002 (298,0 cm), sem extravasamento urbano.",
+      "classificationRationale": "O pico de 298,0 cm ficou entre as referências retrospectivas de 275 e 310 cm. A auditoria não localizou confirmação documental de inundação urbana.",
+      "summary": "Primeiro repique de março de 2026 na régua RHN 58790002, com pico de 298,0 cm.",
       "hydrologicalContext": "Pulso rápido com 35,0 mm de chuva em Pádua, 423,0 cm em Cataguases e 373,0 cm em Barra do Braúna.",
       "urbanImpactSummary": null,
       "stationObservations": [
@@ -2779,22 +2962,23 @@
           "rainWindowNote": null,
           "thresholdDurations": [
             {
-              "thresholdLabel": "Acima de Atenção SGB (>= 240 cm)",
+              "thresholdLabel": "Limiar analítico retrospectivo (≥ 240 cm)",
               "thresholdNativeValue": "240 cm",
               "aggregationScope": "single_event",
               "mergedWindowSpanHours": 22.5,
               "readingsAboveCount": 91,
               "nominalSampleSupportHours": 22.75,
               "unaccountedSlotsInWindow": 0,
-              "provenContinuousHours": 22.5,
+              "inferredConsecutiveSampleSpanHours": 22.5,
+              "provenContinuousHours": null,
               "aggregateHoursReported": null,
               "includesMergedGapsOrRecessions": false,
               "sourceLabel": "candidate_events.json (EVT-20260314-39)",
-              "note": "Excursão contínua comprovada: 91 leituras consecutivas de 15 min preenchem 100% dos 91 passos da janela (22.75 h de suporte amostral nominal, 0 lacunas ou recessões internas)."
+              "note": null
             }
           ],
-          "coveragePct": 100,
-          "qualitySummary": "100% de cobertura telemétrica na janela.",
+          "coveragePct": null,
+          "qualitySummary": "Os metadados indicam preenchimento da cadência nominal. A sequência de instantes ainda depende de conferência na série original.",
           "gapsAndInconsistencies": [],
           "verticalReferenceLabel": "Escala RHN 58790002 (zero 79,709 m hgeoHNOR_IMBITUBA em set/2024; continuidade em 2026 não confirmada)",
           "seriesAvailability": "blocked_local_data",
@@ -2911,15 +3095,15 @@
     {
       "id": "HIST-2026-03-21",
       "candidateEventId": "EVT-20260321-40",
-      "title": "Pulso de Alerta SGB no fim de março de 2026 (296,0 cm)",
+      "title": "Pulso hidrológico elevado no fim de março de 2026 (296,0 cm)",
       "periodLabel": "Março de 2026 (2º repique)",
       "year": 2026,
       "startDateIso": "2026-03-21",
       "endDateIso": "2026-03-23",
-      "windowTimestampNote": "Janela acima de 240 cm em 58790002: 2026-03-21T14:15:00Z a 2026-03-23T00:30:00Z (pico em 22/03/2026 às 06:00 BRT).",
+      "windowTimestampNote": "Janela mesclada em 58790002 (limiar retrospectivo ≥ 240 cm): 2026-03-21T14:15:00Z a 2026-03-23T00:30:00Z (pico em 22/03/2026 às 06:00 BRT).",
       "classification": "elevated_hydrological_event",
-      "classificationRationale": "Segundo pulso de março de 2026 na faixa de Alerta SGB (296,0 cm >= 275 cm e < 310 cm), sem inundação urbana.",
-      "summary": "Segundo repique de março de 2026 (296,0 cm em 58790002, 34,25 h acima de atenção), encerrando o verão 2025/2026 sem novo transbordamento.",
+      "classificationRationale": "O pico de 296,0 cm ficou entre as referências retrospectivas de 275 e 310 cm. A auditoria não localizou confirmação documental de inundação urbana.",
+      "summary": "Segundo repique de março de 2026, com pico de 296,0 cm em RHN 58790002 e janela mesclada de 34,25 h.",
       "hydrologicalContext": "Acumulado local de 37,0 mm em Pádua, 427,0 cm em Cataguases e 352,0 cm em Barra do Braúna.",
       "urbanImpactSummary": null,
       "stationObservations": [
@@ -2949,22 +3133,23 @@
           "rainWindowNote": null,
           "thresholdDurations": [
             {
-              "thresholdLabel": "Acima de Atenção SGB (>= 240 cm)",
+              "thresholdLabel": "Limiar analítico retrospectivo (≥ 240 cm)",
               "thresholdNativeValue": "240 cm",
               "aggregationScope": "single_event",
               "mergedWindowSpanHours": 34.25,
               "readingsAboveCount": 138,
               "nominalSampleSupportHours": 34.5,
               "unaccountedSlotsInWindow": 0,
-              "provenContinuousHours": 34.25,
+              "inferredConsecutiveSampleSpanHours": 34.25,
+              "provenContinuousHours": null,
               "aggregateHoursReported": null,
               "includesMergedGapsOrRecessions": false,
               "sourceLabel": "candidate_events.json (EVT-20260321-40)",
-              "note": "Excursão contínua comprovada: 138 leituras consecutivas de 15 min preenchem 100% dos 138 passos da janela (34.5 h de suporte amostral nominal, 0 lacunas ou recessões internas)."
+              "note": null
             }
           ],
-          "coveragePct": 100,
-          "qualitySummary": "100% de cobertura durante a janela de 21–23/03/2026.",
+          "coveragePct": null,
+          "qualitySummary": "Os metadados indicam preenchimento da cadência nominal. A sequência de instantes ainda depende de conferência na série original.",
           "gapsAndInconsistencies": [],
           "verticalReferenceLabel": "Escala RHN 58790002 (zero 79,709 m hgeoHNOR_IMBITUBA em set/2024; continuidade em 2026 não confirmada)",
           "seriesAvailability": "blocked_local_data",

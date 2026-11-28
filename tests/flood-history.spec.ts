@@ -69,6 +69,7 @@ test("Histórico module: timeline, filters, station independence, duration decom
   const timelineCards = page.locator(".history-event-card");
   await expect(timelineCards).toHaveCount(13);
   await expect(timelineCards.first()).toContainText("HIST-2026-03-21");
+  await expect(page.locator(".history-kpi-strip")).toContainText("5 com base primária e 1 com base secundária");
 
   // Default selected event is HIST-2026-02-25: generalized vertical continuity block (not mentioning 2012!)
   const detailPanel = page.locator(".history-detail-panel");
@@ -76,6 +77,14 @@ test("Histórico module: timeline, filters, station independence, duration decom
   await expect(detailPanel).toContainText("6,314 m");
   await expect(detailPanel).toContainText("412 cm");
   await expect(detailPanel).toContainText("BLOCKED_LOCAL_DATA");
+  const ineaDuration = detailPanel.locator(".history-durations-box").filter({
+    hasText: "Transbordo INEA",
+  });
+  await expect(ineaDuration).toContainText("38,5 h (catálogo anterior, origem pendente de confirmação)");
+  await expect(ineaDuration).toContainText("62,5 h (intervalo calculado entre os horários)");
+  await expect(ineaDuration).toContainText("Decreto Municipal nº 025/2026, p. 1");
+  await expect(ineaDuration).toContainText("Duração física contínua indeterminada");
+  await expect(ineaDuration).not.toContainText("duração atribuída à fonte documental");
   await expect(detailPanel).toContainText(
     "Associação histórica ao mapa bloqueada:",
   );
@@ -138,6 +147,40 @@ test("Histórico module: timeline, filters, station independence, duration decom
     "Evento hidrológico elevado (sem confirmação urbana)",
   );
   await expect(detailPanel).toContainText("408 cm");
+
+  const bulletin = detailPanel.getByRole("link", { name: /14\/02\/2020 22:00/ });
+  await expect(bulletin).toHaveAttribute("href", /20200214_22-/);
+  await expect(detailPanel).toContainText("Observado 404 cm · Previsão 442 cm · Limiar operacional 500 cm");
+  await expect(detailPanel).toContainText("Publicação indeterminada");
+  await expect(detailPanel).toContainText("texto público indexado da tabela (p. 1)");
+  await expect(detailPanel).toContainText("Contexto documental sem evento associado");
+  await expect(detailPanel.getByRole("link", { name: /19\/02\/2021 15:00/ })).toBeVisible();
+  await expect(detailPanel).toContainText("Vigência desconhecida");
+  await expect(detailPanel).toContainText("Limiares analíticos retrospectivos");
+  await expect(detailPanel).toContainText("Séries contínuas e replay interativo indisponíveis");
+  await expect(detailPanel.getByLabel("Cursor temporal do hidrograma")).toHaveCount(0);
+
+  await timelineCards.filter({ hasText: "HIST-2020-02-28" }).click();
+  const durations = detailPanel.locator(".history-durations-box").filter({
+    hasText: "Métricas acima dos limiares da própria estação",
+  });
+  await expect(durations.getByText("212 h", { exact: true })).toBeVisible();
+  await expect(durations).toContainText("sequência amostral inferida");
+  await expect(durations).toContainText("849 leituras");
+  await expect(durations).toContainText("212,25 h");
+  await expect(durations).toContainText("Duração contínua: não demonstrada");
+  await expect(detailPanel.getByRole("link", { name: /02\/03\/2020 08:00/ })).toBeVisible();
+  await expect(detailPanel).toContainText("Limiar operacional 400 cm");
+
+  await page.locator("#history-filter-class").selectOption("documented_urban_flood");
+  await timelineCards.filter({ hasText: "HIST-2020-01-25" }).click();
+  await expect(detailPanel).toContainText("398,5 cm");
+  await expect(detailPanel.getByRole("link", { name: /25\/01\/2020 08:00/ })).toBeVisible();
+  await expect(detailPanel).toContainText("Abertura do boletim menciona 25/12/2019");
+  await expect(detailPanel).toContainText("Base documental primária");
+  await expect(detailPanel.locator('.history-doc-card a[href$="decreto_no_007-20_.pdf"]')).toBeVisible();
+  await expect(detailPanel).toContainText("Associação histórica ao mapa bloqueada");
+  expect(requestedLevels).toEqual([425]);
 
   // Event comparison tool: valid comparison on INEA (2022 vs 2026) and fail-closed on 2023 outage
   const cmpCard = page.locator(".history-comparison-card");

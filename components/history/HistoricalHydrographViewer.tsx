@@ -20,13 +20,13 @@ function formatStageAxis(stageCm: number, unit: "cm" | "m"): string {
   return `${Math.round(stageCm)} cm`;
 }
 
-function formatUtcShortBrt(epochMs: number): string {
+function formatUtcMinus3(epochMs: number): string {
   const brt = new Date(epochMs - 3 * 60 * 60 * 1000);
   const dd = String(brt.getUTCDate()).padStart(2, "0");
   const mm = String(brt.getUTCMonth() + 1).padStart(2, "0");
   const hh = String(brt.getUTCHours()).padStart(2, "0");
   const min = String(brt.getUTCMinutes()).padStart(2, "0");
-  return `${dd}/${mm} ${hh}:${min} BRT`;
+  return `${dd}/${mm} ${hh}:${min} (UTC−3)`;
 }
 
 export function HistoricalHydrographViewer({
@@ -79,7 +79,7 @@ export function HistoricalHydrographViewer({
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
-  const thresholdValues = activeHydrograph.stationThresholds.map(
+  const thresholdValues = activeHydrograph.retrospectiveThresholds.map(
     (t) => t.stageCm,
   );
   const minY = Math.min(
@@ -114,7 +114,7 @@ export function HistoricalHydrographViewer({
               activeHydrograph.nativeStageUnit,
             )}
           </strong>
-          <small>{formatUtcShortBrt(activeHydrograph.maxPoint.epochMs)}</small>
+          <small>{formatUtcMinus3(activeHydrograph.maxPoint.epochMs)}</small>
         </div>
         <div>
           <span>Mínimo no recorte</span>
@@ -124,7 +124,7 @@ export function HistoricalHydrographViewer({
               activeHydrograph.nativeStageUnit,
             )}
           </strong>
-          <small>{formatUtcShortBrt(activeHydrograph.minPoint.epochMs)}</small>
+          <small>{formatUtcMinus3(activeHydrograph.minPoint.epochMs)}</small>
         </div>
         <div>
           <span>Lacunas preservadas</span>
@@ -165,8 +165,8 @@ export function HistoricalHydrographViewer({
           );
         })}
 
-        {/* Station-specific thresholds */}
-        {activeHydrograph.stationThresholds.map((th) => {
+        {/* Analytical reference lines for this station */}
+        {activeHydrograph.retrospectiveThresholds.map((th) => {
           const y = toY(th.stageCm);
           return (
             <g key={th.id}>
@@ -180,7 +180,7 @@ export function HistoricalHydrographViewer({
                 strokeWidth={1}
               />
               <text x={padLeft + 4} y={y - 4} fontSize={10} fill="#92400e">
-                {th.label}: {th.nativeDisplayLabel}
+                {th.nativeDisplayLabel} · referência retrospectiva ({th.referenceDate})
               </text>
             </g>
           );
@@ -232,6 +232,20 @@ export function HistoricalHydrographViewer({
           strokeWidth={1.6}
         />
       </svg>
+      {activeHydrograph.retrospectiveThresholds.length > 0 && (
+        <div className="history-obs-note">
+          <strong>Limiares analíticos retrospectivos da estação</strong>
+          <ul>
+            {activeHydrograph.retrospectiveThresholds.map((reference) => (
+              <li key={reference.id}>
+                {reference.label} · {reference.nativeDisplayLabel}
+                {" "}({reference.referenceDate}, {reference.source})
+              </li>
+            ))}
+          </ul>
+          Boletins com vigência desconhecida aparecem no detalhe do evento.
+        </div>
+      )}
 
       <div className="hydrograph-replay-bar">
         <div className="hydrograph-replay-buttons">
@@ -285,8 +299,8 @@ export function HistoricalHydrographViewer({
 
         <p className="hydrograph-cursor-readout" role="status" aria-live="polite">
           {replay.isInsideGap || !replay.activePoint
-            ? `Instante ${formatUtcShortBrt(replay.cursorEpochMs)}: LACUNA TELEMÉTRICA (nenhuma medição interpolada).`
-            : `Instante ${formatUtcShortBrt(replay.activePoint.epochMs)}: nível ${formatStageAxis(replay.activePoint.stageCm, activeHydrograph.nativeStageUnit)}.`}
+            ? `Instante ${formatUtcMinus3(replay.cursorEpochMs)}: LACUNA TELEMÉTRICA (nenhuma medição interpolada).`
+            : `Instante ${formatUtcMinus3(replay.activePoint.epochMs)}: nível ${formatStageAxis(replay.activePoint.stageCm, activeHydrograph.nativeStageUnit)}.`}
         </p>
 
         {hydrograph.points.length > 3 && (
@@ -304,7 +318,7 @@ export function HistoricalHydrographViewer({
             >
               {hydrograph.points.slice(0, -1).map((pt) => (
                 <option key={pt.index} value={pt.index}>
-                  {formatUtcShortBrt(pt.epochMs)}
+                  {formatUtcMinus3(pt.epochMs)}
                 </option>
               ))}
             </select>
@@ -322,7 +336,7 @@ export function HistoricalHydrographViewer({
             >
               {hydrograph.points.slice(1).map((pt) => (
                 <option key={pt.index} value={pt.index}>
-                  {formatUtcShortBrt(pt.epochMs)}
+                  {formatUtcMinus3(pt.epochMs)}
                 </option>
               ))}
             </select>
