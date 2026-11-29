@@ -159,6 +159,94 @@ const NAV_ITEMS: readonly { readonly id: PlatformSection; readonly label: string
   { id: "sobre", label: "Sobre e metodologia" },
 ];
 
+function MapLegend({
+  mode,
+  levelCm,
+  levelBCm,
+}: {
+  mode: MapScenarioMode;
+  levelCm: number;
+  levelBCm: number;
+}) {
+  return (
+    <div className="legend-list">
+      {mode === "compare" ? (
+        <>
+          <div className="official-layer-legend">
+            <i className="legend-swatch-common" aria-hidden="true" />
+            <div>
+              <strong>Área comum (A ∩ B)</strong>
+              <small>
+                Extensão presente simultaneamente nas cotas{" "}
+                {formatMetersFromCm(levelCm)} m e{" "}
+                {formatMetersFromCm(levelBCm)} m (SGB 2024).
+              </small>
+            </div>
+          </div>
+
+          <div className="official-layer-legend">
+            <i className="legend-swatch-only-a" aria-hidden="true" />
+            <div>
+              <strong>Exclusiva de A (A \ B)</strong>
+              <small>
+                Trechos presentes apenas na cota A (
+                {formatMetersFromCm(levelCm)} m).
+              </small>
+            </div>
+          </div>
+
+          <div className="official-layer-legend">
+            <i className="legend-swatch-only-b" aria-hidden="true" />
+            <div>
+              <strong>Exclusiva de B (B \ A)</strong>
+              <small>
+                Trechos presentes apenas na cota B (
+                {formatMetersFromCm(levelBCm)} m).
+              </small>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="official-layer-legend">
+          <i className="legend-swatch-flood" aria-hidden="true" />
+          <div>
+            <strong>Cenário oficial SGB (2024)</strong>
+            <small>
+              Extensão horizontal estimada para a cota selecionada.
+              Não indica profundidade, dano, probabilidade ou risco
+              individual.
+            </small>
+          </div>
+        </div>
+      )}
+
+      <div className="official-layer-legend">
+        <i className="legend-swatch-query-point" aria-hidden="true" />
+        <div>
+          <strong>Ponto consultado (WGS84)</strong>
+          <small>
+            Marcador georreferenciado selecionado por clique ou
+            coordenadas: vermelho (interior), âmbar (fronteira), azul
+            escuro (sem interseção) ou cinza (indisponível).
+          </small>
+        </div>
+      </div>
+
+      <div className="official-layer-legend">
+        <i className="legend-swatch-station" aria-hidden="true" />
+        <div>
+          <strong>Estações hidrológicas (INEA)</strong>
+          <small>
+            Localização oficial de Santo Antônio de Pádua (213042120)
+            e Ponte Paraoquena (58789000). Clique no marcador para ver
+            detalhes.
+          </small>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function FloodDashboard() {
   const [activeSection, setActiveSection] = useState<PlatformSection>("mapa");
   const [mapMode, setMapMode] = useState<MapScenarioMode>("single");
@@ -169,17 +257,27 @@ export function FloodDashboard() {
     useState<HistoricalMapAssociationSelection | null>(null);
   const [isScenarioCollapsed, setIsScenarioCollapsed] = useState(false);
   const [isMapFocus, setIsMapFocus] = useState(false);
+  const [isFocusScenarioCollapsed, setIsFocusScenarioCollapsed] = useState(true);
+  const [isFocusLegendOpen, setIsFocusLegendOpen] = useState(false);
+  const mapFocusButtonRef = useRef<HTMLButtonElement>(null);
+  const showFocusLegend = isMapFocus && isFocusLegendOpen;
+  const scenarioCollapsed = isMapFocus ? isFocusScenarioCollapsed : isScenarioCollapsed;
+  const toggleScenarioControls = () => {
+    const setCollapsed = isMapFocus ? setIsFocusScenarioCollapsed : setIsScenarioCollapsed;
+    setCollapsed((value) => !value);
+  };
 
-  const handleToggleMapFocus = useCallback(() => {
-    if (!isMapFocus) setIsScenarioCollapsed(true);
-    setIsMapFocus(!isMapFocus);
-  }, [isMapFocus]);
+  const toggleMapFocus = () => {
+    setIsMapFocus((active) => !active);
+    mapFocusButtonRef.current?.focus({ preventScroll: true });
+  };
 
   useEffect(() => {
     if (!isMapFocus || isMethodologyOpen) return;
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
         setIsMapFocus(false);
+        mapFocusButtonRef.current?.focus({ preventScroll: true });
       }
     };
     window.addEventListener("keydown", handleEscape);
@@ -572,43 +670,92 @@ export function FloodDashboard() {
             tabIndex={-1}
             aria-label="Mapa e cenários de inundação"
           >
-            <FloodMap
-              level={level}
-              mode={mapMode}
-              compareLevelB={compareLevelB}
-              selectedPoint={selectedPoint}
-              selectedPointRelation={markerRelation}
-              flyToPointToken={flyToPointToken}
-              onMapPointSelect={handleMapPointSelect}
-              onScenarioAGeometryChange={handleScenarioAGeometryChange}
-              onScenarioBGeometryChange={handleScenarioBGeometryChange}
-              onStatusChange={setLayerStatus}
-              onStatusBChange={setLayerStatusB}
-              onDerivedAreaChange={setDerivedArea}
-              onDerivedAreaBChange={setDerivedAreaB}
-              onComparisonChange={setComparison}
-              retryToken={retryToken}
-              retryTokenB={retryTokenB}
-              isVisible={activeSection === "mapa"}
-              isMapFocus={isMapFocus}
-              onToggleMapFocus={handleToggleMapFocus}
-            />
+            <div className="map-frame">
+              <button
+                ref={mapFocusButtonRef}
+                type="button"
+                className="map-ctrl-btn map-focus-toggle"
+                aria-expanded={!isMapFocus}
+                aria-controls="map-information-panel"
+                onClick={toggleMapFocus}
+              >
+                {isMapFocus ? "Sair do mapa em foco" : "Mapa em foco"}
+              </button>
+              <FloodMap
+                level={level}
+                mode={mapMode}
+                compareLevelB={compareLevelB}
+                selectedPoint={selectedPoint}
+                selectedPointRelation={markerRelation}
+                flyToPointToken={flyToPointToken}
+                onMapPointSelect={handleMapPointSelect}
+                onScenarioAGeometryChange={handleScenarioAGeometryChange}
+                onScenarioBGeometryChange={handleScenarioBGeometryChange}
+                onStatusChange={setLayerStatus}
+                onStatusBChange={setLayerStatusB}
+                onDerivedAreaChange={setDerivedArea}
+                onDerivedAreaBChange={setDerivedAreaB}
+                onComparisonChange={setComparison}
+                retryToken={retryToken}
+                retryTokenB={retryTokenB}
+                isVisible={activeSection === "mapa"}
+              />
+            </div>
 
             {/* Bottom Scenario Controls */}
-            <div className={`slider-card ${mapMode === "compare" ? "is-compare" : ""} ${isScenarioCollapsed ? "is-collapsed" : ""}`}>
+            <div className={`slider-card ${mapMode === "compare" ? "is-compare" : ""} ${scenarioCollapsed ? "is-collapsed" : ""}`}>
               <div className="scenario-panel-heading">
                 <strong>Controles de cota SGB</strong>
-                <button
-                  type="button"
-                  className="scenario-collapse-btn"
-                  aria-expanded={!isScenarioCollapsed}
-                  aria-controls="scenario-expanded-controls"
-                  onClick={() => setIsScenarioCollapsed((value) => !value)}
-                >
-                  {isScenarioCollapsed ? "Expandir controles" : "Recolher controles"}
-                </button>
+                <div className="scenario-panel-actions">
+                  {isMapFocus && (
+                    <button
+                      type="button"
+                      className="scenario-collapse-btn"
+                      aria-expanded={showFocusLegend}
+                      aria-controls="map-focus-legend"
+                      onClick={() => setIsFocusLegendOpen((value) => !value)}
+                    >
+                      Legenda do mapa
+                    </button>
+                  )}
+                  {showFocusLegend ? (
+                    <button type="button" className="methodology-trigger-btn" onClick={handleOpenMethodology}>
+                      Fonte e metodologia
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="scenario-collapse-btn"
+                      aria-expanded={!scenarioCollapsed}
+                      aria-controls="scenario-expanded-controls"
+                      onClick={toggleScenarioControls}
+                    >
+                      {scenarioCollapsed ? "Expandir controles" : "Recolher controles"}
+                    </button>
+                  )}
+                </div>
               </div>
-              {isScenarioCollapsed && (
+              {isMapFocus && (
+                <div className="map-focus-notes">
+                  <p className="map-focus-notice" role="note">
+                    Esta plataforma não substitui os alertas e as orientações dos órgãos oficiais.
+                  </p>
+                  {activeHistoricalContext?.historicalEquivalenceConfirmed === false && (
+                    <p className="map-focus-exploration-note">
+                      Exploração independente de cenário SGB (2024), sem
+                      equivalência histórica confirmada. A mancha estática modelada
+                      não representa inundação observada.
+                    </p>
+                  )}
+                </div>
+              )}
+              <div className="scenario-panel-body">
+              {isMapFocus && (
+                <div id="map-focus-legend" hidden={!showFocusLegend}>
+                  <MapLegend mode={mapMode} levelCm={levelCm} levelBCm={levelBCm} />
+                </div>
+              )}
+              {scenarioCollapsed && !showFocusLegend && (
                 <CompactScenarioControls
                   mode={mapMode}
                   levelCm={levelCm}
@@ -623,7 +770,7 @@ export function FloodDashboard() {
                   onRetry={handleRetryActive}
                 />
               )}
-              <div id="scenario-expanded-controls" hidden={isScenarioCollapsed}>
+              <div id="scenario-expanded-controls" hidden={scenarioCollapsed || showFocusLegend}>
               <div className="slider-status-bar">
                 <div className={`scenario-status-badge ${badgeVisualState}`}>
                   <span
@@ -924,18 +1071,7 @@ export function FloodDashboard() {
                 </div>
               )}
               </div>
-              {isMapFocus && activeHistoricalContext?.historicalEquivalenceConfirmed === false && (
-                <p className="map-focus-exploration-note">
-                  Exploração independente de cenário SGB (2024), sem
-                  equivalência histórica confirmada. A mancha estática modelada
-                  não representa inundação observada.
-                </p>
-              )}
-              {isMapFocus && (
-                <p className="map-focus-notice">
-                  Esta plataforma não substitui os alertas e as orientações dos órgãos oficiais.
-                </p>
-              )}
+              </div>
             </div>
           </section>
 
@@ -1119,81 +1255,7 @@ export function FloodDashboard() {
                 <strong>Legenda do mapa</strong>
               </div>
 
-              <div className="legend-list">
-                {mapMode === "compare" ? (
-                  <>
-                    <div className="official-layer-legend">
-                      <i className="legend-swatch-common" aria-hidden="true" />
-                      <div>
-                        <strong>Área comum (A ∩ B)</strong>
-                        <small>
-                          Extensão presente simultaneamente nas cotas{" "}
-                          {formatMetersFromCm(levelCm)} m e{" "}
-                          {formatMetersFromCm(levelBCm)} m (SGB 2024).
-                        </small>
-                      </div>
-                    </div>
-
-                    <div className="official-layer-legend">
-                      <i className="legend-swatch-only-a" aria-hidden="true" />
-                      <div>
-                        <strong>Exclusiva de A (A \ B)</strong>
-                        <small>
-                          Trechos presentes apenas na cota A (
-                          {formatMetersFromCm(levelCm)} m).
-                        </small>
-                      </div>
-                    </div>
-
-                    <div className="official-layer-legend">
-                      <i className="legend-swatch-only-b" aria-hidden="true" />
-                      <div>
-                        <strong>Exclusiva de B (B \ A)</strong>
-                        <small>
-                          Trechos presentes apenas na cota B (
-                          {formatMetersFromCm(levelBCm)} m).
-                        </small>
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <div className="official-layer-legend">
-                    <i className="legend-swatch-flood" aria-hidden="true" />
-                    <div>
-                      <strong>Cenário oficial SGB (2024)</strong>
-                      <small>
-                        Extensão horizontal estimada para a cota selecionada.
-                        Não indica profundidade, dano, probabilidade ou risco
-                        individual.
-                      </small>
-                    </div>
-                  </div>
-                )}
-
-                <div className="official-layer-legend">
-                  <i className="legend-swatch-query-point" aria-hidden="true" />
-                  <div>
-                    <strong>Ponto consultado (WGS84)</strong>
-                    <small>
-                      Marcador georreferenciado selecionado por clique ou
-                      coordenadas: vermelho (interior), âmbar (fronteira), azul
-                      escuro (sem interseção) ou cinza (indisponível).
-                    </small>
-                  </div>
-                </div>
-
-                <div className="official-layer-legend">
-                  <i className="legend-swatch-station" aria-hidden="true" />
-                  <div>
-                    <strong>Estações hidrológicas (INEA)</strong>
-                    <small>
-                      Localização oficial de Santo Antônio de Pádua (213042120)
-                      e Ponte Paraoquena (58789000). Clique no marcador para ver
-                      detalhes.
-                    </small>
-                  </div>
-                </div>
-              </div>
+              <MapLegend mode={mapMode} levelCm={levelCm} levelBCm={levelBCm} />
 
               <div className="source-links-group">
                 <button

@@ -48,6 +48,7 @@ test("Histórico bloqueia associações e preserva exploração independente no 
   const focusNote = page.locator(".map-focus-exploration-note");
   const stageA = page.getByRole("combobox", { name: "Cota A", exact: true });
   const stageB = page.getByRole("combobox", { name: "Cota B", exact: true });
+  const expandedStageB = page.getByRole("combobox", { name: "Cota B de referência SGB", exact: true });
   await enterFocus.tap();
   await expect(navigation).toBeHidden();
   await expect(focusNote).toBeInViewport();
@@ -61,16 +62,16 @@ test("Histórico bloqueia associações e preserva exploração independente no 
   await expect(historyHeading).toBeVisible();
 
   await page.getByRole("button", { name: "Voltar ao mapa", exact: true }).tap();
-  await stageB.selectOption("475");
+  await expandedStageB.selectOption("475");
   await expect(banner).toHaveCount(0);
   await enterFocus.tap();
   await expect(stageB).toHaveValue("475");
   await expect(focusNote).toHaveCount(0);
-  await page.getByRole("button", { name: "Camadas", exact: true }).tap();
   await expect(page.getByRole("checkbox", { name: "Manchas comparadas" })).toBeVisible();
   await page.getByRole("button", { name: "Recolher camadas", exact: true }).tap();
   await exitFocus.tap();
-  await expect(stageB).toHaveValue("475");
+  await expect(page.getByRole("button", { name: "Camadas", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await expect(expandedStageB).toHaveValue("475");
   expect(requestedLevels).toEqual([425, 450, 475]);
   await historyButton.tap();
   await expect(historyHeading).toBeVisible();
