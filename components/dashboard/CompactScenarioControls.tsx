@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef } from "react";
 import { SGB_FLOOD_LEVELS_CM } from "@/lib/sgb/stages";
 import type { FloodLayerStatus } from "@/components/map/FloodMap";
 import type { MapScenarioMode } from "./FloodDashboard";
@@ -61,6 +62,11 @@ export function CompactScenarioControls({
 }: CompactScenarioControlsProps) {
   const minCm = SGB_FLOOD_LEVELS_CM[0];
   const maxCm = SGB_FLOOD_LEVELS_CM[SGB_FLOOD_LEVELS_CM.length - 1];
+  const statusRef = useRef<HTMLOutputElement>(null);
+  const retry = () => {
+    statusRef.current?.focus({ preventScroll: true });
+    onRetry();
+  };
   return (
     <div className="compact-scenario-controls">
       <p className="compact-stage-reference">Pádua II (58790002) · cenário oficial, não nível observado.</p>
@@ -102,12 +108,15 @@ export function CompactScenarioControls({
           <button type="button" className="compare-swap-btn" onClick={onSwapLevels}>Inverter A ⇄ B</button>
         )}
       </div>
-      <output className={`scenario-status-badge ${badgeState}`} aria-live="polite">
-        {mapBadge}
-      </output>
-      {(badgeState === "error" || badgeState === "empty") && (
-        <button type="button" className="badge-retry-btn" onClick={onRetry}>Tentar novamente</button>
-      )}
+      <div className={`scenario-status-badge ${badgeState}`}>
+        <span className="data-origin-badge official" data-classification="official_reference">
+          Cenário oficial SGB
+        </span>
+        <output ref={statusRef} tabIndex={-1} aria-live="polite">{mapBadge}</output>
+        {(badgeState === "error" || badgeState === "empty") && (
+          <button type="button" className="badge-retry-btn" onClick={retry}>Tentar novamente</button>
+        )}
+      </div>
     </div>
   );
 }
