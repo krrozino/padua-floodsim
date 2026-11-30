@@ -112,6 +112,7 @@ a {
 }
 
 .topnav .nav-btn {
+  text-decoration: none;
   border: 1px solid transparent;
   background: transparent;
   color: #334155;

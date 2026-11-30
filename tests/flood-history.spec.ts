@@ -53,7 +53,7 @@ test("Histórico module: timeline, filters, station independence, duration decom
   expect(requestedLevels).toEqual([425]);
 
   // Navigate to Histórico
-  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  await page.getByRole("link", { name: "Histórico", exact: true }).click();
   await expect(
     page.getByRole("heading", {
       name: "Histórico hidrológico e acervo de enchentes",
@@ -221,7 +221,7 @@ test("Histórico module: timeline, filters, station independence, duration decom
   await expect(histBanner).toHaveCount(0);
 
   // Return to Histórico and launch independent bracketing exploration 4,25 × 4,50 m without interpolation
-  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  await page.getByRole("link", { name: "Histórico", exact: true }).click();
   await page
     .locator(".history-event-card", { hasText: "HIST-2023-01-08" })
     .click();
@@ -252,7 +252,7 @@ test("Histórico module: timeline, filters, station independence, duration decom
 
   // Mobile responsiveness check (390x844) without horizontal overflow
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "Histórico", exact: true }).click();
+  await page.getByRole("link", { name: "Histórico", exact: true }).click();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
