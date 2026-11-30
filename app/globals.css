@@ -3542,6 +3542,20 @@ a {
   margin-bottom: 14px;
 }
 
+.history-compare-ref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.history-compare-ref-row .history-compare-ref {
+  margin: 0;
+  flex: 1 1 260px;
+}
+
 .history-compare-ref {
   margin: 0 0 10px;
   font-size: 12.5px;

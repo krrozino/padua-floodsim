@@ -179,7 +179,7 @@ export function EventComparisonPanel({
             </p>
             <button
               type="button"
-              className="secondary-button"
+              className="secondary-action-btn"
               onClick={handleDownloadReport}
             >
               Baixar relatório compatível (.md)
