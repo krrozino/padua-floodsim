@@ -13,11 +13,11 @@ test("Histórico bloqueia associações e preserva exploração independente no 
   await page.goto("/");
   await expect(page.locator(".scenario-status-badge")).toHaveClass(/official/);
   const navigation = page.getByRole("navigation", { name: "Navegação principal" });
-  const historyButton = navigation.getByRole("button", { name: "Histórico", exact: true });
+  const historyLink = navigation.getByRole("link", { name: "Histórico", exact: true });
   const historyHeading = page.getByRole("heading", {
     name: "Histórico hidrológico e acervo de enchentes",
   });
-  await historyButton.tap();
+  await historyLink.tap();
   await expect(historyHeading).toBeVisible();
 
   const events = page.locator(".history-event-card");
@@ -73,7 +73,7 @@ test("Histórico bloqueia associações e preserva exploração independente no 
   await expect(page.getByRole("button", { name: "Camadas", exact: true })).toHaveAttribute("aria-expanded", "false");
   await expect(expandedStageB).toHaveValue("475");
   expect(requestedLevels).toEqual([425, 450, 475]);
-  await historyButton.tap();
+  await historyLink.tap();
   await expect(historyHeading).toBeVisible();
-  await expect(historyButton).toHaveAttribute("aria-current", "page");
+  await expect(historyLink).toHaveAttribute("aria-current", "page");
 });
