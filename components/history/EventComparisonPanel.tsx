@@ -79,7 +79,8 @@ export function EventComparisonPanel({
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `comparacao-historica-${report.stationId}-${report.eventA.id}-${report.eventB.id}.md`;
+    const eventIds = report.events.map((event) => event.id).join("-");
+    anchor.download = `comparacao-historica-${report.stationId}-${eventIds}.md`;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
