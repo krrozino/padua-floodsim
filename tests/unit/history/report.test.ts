@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { CompatibleEventComparisonResult } from "../../../lib/history/analysis.ts";
+import {
+  compareHistoricalEventsOnStation,
+  type CompatibleEventComparisonResult,
+} from "../../../lib/history/analysis.ts";
+import {
+  getHistoricalEventById,
+  getProvenanceArtifactById,
+} from "../../../lib/history/catalog.ts";
 import type {
   HistoricalFloodEvent,
   ProvenanceArtifact,
@@ -46,6 +53,7 @@ function makeSyntheticEvent(
         qualitySummary: "Sintético",
         gapsAndInconsistencies: [],
         verticalReferenceLabel: "hgeoHNOR / Imbituba",
+        datumContinuityVerified: true,
         seriesAvailability: "blocked_local_data",
         seriesAvailabilityNote: "Sem série.",
         provenanceIds,
@@ -139,20 +147,21 @@ test("buildCompatibleComparisonReport inclui apenas metadados, referencial, vers
   assert.ok(report);
   assert.equal(report.catalogVersion, "2026.11.29-synth");
   assert.equal(report.stationId, "RHN-58790002");
-  assert.equal(report.verticalReferenceLabel, "hgeoHNOR / Imbituba");
-  assert.deepEqual(report.eventA.publicCanonicalUrls, [
+  assert.equal(report.events[0].verticalReferenceLabel, "hgeoHNOR / Imbituba");
+  assert.equal(report.datumContinuityUnverified, false);
+  assert.deepEqual(report.events[0].publicCanonicalUrls, [
     "https://example.org/sgb/boletim-2022",
   ]);
-  assert.equal(report.eventA.referenceStatus, "available");
-  assert.deepEqual(report.eventB.publicCanonicalUrls, []);
-  assert.equal(report.eventB.referenceStatus, "unavailable");
+  assert.equal(report.events[0].referenceStatus, "available");
+  assert.deepEqual(report.events[1].publicCanonicalUrls, []);
+  assert.equal(report.events[1].referenceStatus, "unavailable");
 
   const markdown = formatCompatibleComparisonReportMarkdown(report);
   assert.match(markdown, /HIST-SYNTH-A — Evento Sintético A/);
   assert.match(markdown, /HIST-SYNTH-B — Evento Sintético B/);
   assert.match(markdown, /2026\.11\.29-synth/);
   assert.match(markdown, /https:\/\/example\.org\/sgb\/boletim-2022/);
-  assert.match(markdown, /Referência pública verificável indisponível no catálogo/);
+  assert.match(markdown, /Referência pública verificável indisponível para a estação selecionada/);
   assert.doesNotMatch(markdown, /612|980|120|restrito\/serie\.csv/);
 });
 
@@ -175,4 +184,48 @@ test("buildCompatibleComparisonReport retorna null quando comparação está blo
   );
 
   assert.equal(blocked, null);
+});
+
+test("relatório RHN 2022 e 2026 preserva a ressalva e a procedência nas duas ordens", () => {
+  const event2022 = getHistoricalEventById("HIST-2022-01-08");
+  const event2026 = getHistoricalEventById("HIST-2026-02-25");
+  const decree = getProvenanceArtifactById("PROV-DECRETO-025-2026");
+  assert.ok(event2022 && event2026 && decree);
+  assert.equal(decree.accessStatus, "verified_public");
+  assert.ok(
+    event2026.documentaryEvidence.some((doc) => doc.url === decree.url && !doc.provenanceId),
+  );
+  assert.ok(
+    event2026.stationObservations.some(
+      (observation) =>
+        observation.stationId === "INEA-213042120" &&
+        observation.provenanceIds.includes(decree.id),
+    ),
+  );
+
+  function render(eventA: HistoricalFloodEvent, eventB: HistoricalFloodEvent) {
+    const comparison = compareHistoricalEventsOnStation(
+      eventA,
+      eventB,
+      "RHN-58790002",
+    );
+    const report = buildCompatibleComparisonReport(comparison, eventA, eventB);
+    assert.ok(report);
+    return formatCompatibleComparisonReportMarkdown(report);
+  }
+
+  const markdown = render(event2022, event2026);
+  const reversed = render(event2026, event2022);
+
+  assert.match(markdown, /Continuidade geodésica do zero da régua.*não comprovada/);
+  assert.match(markdown, /continuidade geodésica em 2022 não confirmada/);
+  assert.match(markdown, /continuidade em 2026 não confirmada/);
+  assert.equal(reversed, markdown);
+  const event2026Section = markdown.split("## Evento: HIST-2026-02-25")[1];
+  assert.ok(event2026Section);
+  assert.match(
+    event2026Section,
+    /indisponível para a estação selecionada e os documentos vinculados/,
+  );
+  assert.ok(!markdown.includes(decree.url));
 });
