@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useRef, useCallback, useEffect } from "react";
+import { useMemo, useState, useRef, useCallback, useEffect, useSyncExternalStore } from "react";
 import { CompactScenarioControls } from "@/components/dashboard/CompactScenarioControls";
 import {
   FloodMap,
@@ -49,12 +49,6 @@ import {
 import { useCrossStagePointQuery } from "@/lib/sgb/useCrossStagePointQuery";
 import type { FloodGeometry } from "@/lib/sgb/useSgbFlood";
 
-export type PlatformSection =
-  | "mapa"
-  | "historico"
-  | "monitoramento"
-  | "fontes"
-  | "sobre";
 export type MapScenarioMode = "single" | "compare";
 
 function formatMetersFromCm(levelCm: number) {
@@ -151,13 +145,33 @@ function resolveMapBadgeText(
   return "Carregando cenário oficial do SGB...";
 }
 
-const NAV_ITEMS: readonly { readonly id: PlatformSection; readonly label: string }[] = [
+const NAV_ITEMS = [
   { id: "mapa", label: "Mapa e cenários" },
   { id: "historico", label: "Histórico" },
   { id: "monitoramento", label: "Monitoramento" },
   { id: "fontes", label: "Dados e fontes" },
   { id: "sobre", label: "Sobre e metodologia" },
-];
+] as const;
+
+type PlatformSection = (typeof NAV_ITEMS)[number]["id"];
+
+function subscribeToSection(onChange: () => void) {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+}
+
+function getActiveSection(): PlatformSection {
+  const section = window.location.hash.slice(1);
+  return NAV_ITEMS.find((item) => item.id === section)?.id ?? getInitialSection();
+}
+
+function getInitialSection(): PlatformSection {
+  return "mapa";
+}
+
+function navigateToSection(section: PlatformSection) {
+  window.location.hash = section;
+}
 
 function MapLegend({
   mode,
@@ -248,7 +262,11 @@ function MapLegend({
 }
 
 export function FloodDashboard() {
-  const [activeSection, setActiveSection] = useState<PlatformSection>("mapa");
+  const activeSection = useSyncExternalStore(
+    subscribeToSection,
+    getActiveSection,
+    getInitialSection,
+  );
   const [mapMode, setMapMode] = useState<MapScenarioMode>("single");
   const [level, setLevel] = useState(4.25);
   const [compareLevelB, setCompareLevelB] = useState(5.5);
@@ -466,18 +484,18 @@ export function FloodDashboard() {
   }, []);
 
   const handleGoToMap = useCallback(() => {
-    setActiveSection("mapa");
+    navigateToSection("mapa");
   }, []);
 
   const handleGoToSources = useCallback(() => {
-    setActiveSection("fontes");
+    navigateToSection("fontes");
   }, []);
 
   const handleSelectStageAndOpenMap = useCallback((nextLevel: number) => {
     setHistoricalMapContext(null);
     setLevel(nextLevel);
     setMapMode("single");
-    setActiveSection("mapa");
+    navigateToSection("mapa");
   }, []);
 
   const handleSelectHistoricalMapScenario = useCallback(
@@ -490,7 +508,7 @@ export function FloodDashboard() {
       } else {
         setMapMode("single");
       }
-      setActiveSection("mapa");
+      navigateToSection("mapa");
     },
     [],
   );
@@ -498,7 +516,7 @@ export function FloodDashboard() {
   const handleInspectCoordinateFromHistory = useCallback((point: GeoPoint) => {
     setSelectedPoint(point);
     setPointOrigin("coordinates");
-    setActiveSection("mapa");
+    navigateToSection("mapa");
     setFlyToPointToken((prev) => prev + 1);
   }, []);
 
@@ -645,15 +663,14 @@ export function FloodDashboard() {
 
         <nav className="topnav" aria-label="Navegação principal">
           {NAV_ITEMS.map((item) => (
-            <button
+            <a
               key={item.id}
-              type="button"
+              href={`#${item.id}`}
               className={`nav-btn ${activeSection === item.id ? "active" : ""}`}
               aria-current={activeSection === item.id ? "page" : undefined}
-              onClick={() => setActiveSection(item.id)}
             >
               {item.label}
-            </button>
+            </a>
           ))}
         </nav>
       </header>
@@ -1143,7 +1160,7 @@ export function FloodDashboard() {
                   <button
                     type="button"
                     className="location-inline-btn"
-                    onClick={() => setActiveSection("historico")}
+                    onClick={() => navigateToSection("historico")}
                   >
                     Voltar ao Histórico
                   </button>

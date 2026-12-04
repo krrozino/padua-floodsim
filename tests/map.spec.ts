@@ -315,7 +315,7 @@ test("all 4 real navigation views, 11 SGB stages, verified stations layer, and m
   expect(hasMockNeighborhoods).toBe(false);
 
   // Navigate to Monitoramento
-  await page.getByRole("button", { name: "Monitoramento", exact: true }).click();
+  await page.getByRole("link", { name: "Monitoramento", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Monitoramento do Rio Pomba" }),
   ).toBeVisible();
@@ -325,7 +325,7 @@ test("all 4 real navigation views, 11 SGB stages, verified stations layer, and m
 
   // Navigate to Dados e fontes and verify all 11 SGB stages in table
   await page
-    .getByRole("button", { name: "Dados e fontes", exact: true })
+    .getByRole("link", { name: "Dados e fontes", exact: true })
     .click();
   await expect(
     page.getByRole("heading", { name: "Dados e fontes" }),
@@ -350,7 +350,7 @@ test("all 4 real navigation views, 11 SGB stages, verified stations layer, and m
 
   // Navigate to Sobre e metodologia
   await page
-    .getByRole("button", { name: "Sobre e metodologia", exact: true })
+    .getByRole("link", { name: "Sobre e metodologia", exact: true })
     .click();
   await expect(
     page.getByRole("heading", { name: "Sobre e metodologia" }),
@@ -361,7 +361,7 @@ test("all 4 real navigation views, 11 SGB stages, verified stations layer, and m
 
   // Return to Mapa and check desktop + mobile responsiveness & zero horizontal overflow across all views
   await page
-    .getByRole("button", { name: "Mapa e cenários", exact: true })
+    .getByRole("link", { name: "Mapa e cenários", exact: true })
     .click();
   await expect(page.locator(".map-panel")).toBeVisible();
 
@@ -372,7 +372,7 @@ test("all 4 real navigation views, 11 SGB stages, verified stations layer, and m
     "Dados e fontes",
     "Sobre e metodologia",
   ]) {
-    await page.getByRole("button", { name: navName, exact: true }).click();
+    await page.getByRole("link", { name: navName, exact: true }).click();
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth,
