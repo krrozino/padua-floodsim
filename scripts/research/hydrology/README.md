@@ -19,6 +19,32 @@ Pipeline Python reproduzível, isolado da aplicação web (`app/`, `components/`
 
 ## Execução
 
+### ANA cota 58790002, demonstração local
+
+Em uma worktree Windows com Python 3.11+, escolha um arquivo de saída em um diretório local de D: já existente.
+
+```powershell
+. 'D:/programations/_operacoes/armazenamento/Usar-Programations.ps1' -Project floodsim
+python -B -m scripts.research.hydrology.import_ana_stage tests/research/fixtures/synthetic/synthetic_ana_stage_rest.json D:/programations/_tmp/floodsim/ana-stage-demo.json
+```
+
+O envelope sintético fornece `classification`, `sourceOffset`, `receivedAt` e `items` com o formato de cota do [manual ANA](https://www.gov.br/ana/pt-br/assuntos/monitoramento-e-eventos-criticos/monitoramento-hidrologico/orientacoes-manuais/manuais/manual-hidrowebservice_publica.pdf/view). A cadência de 15 min e o offset -03:00 são hipóteses da fixture. A importação registra unidade, QC, SHA-256 do lote e os instantes de medição, atualização na fonte e recepção. Uma atualização mais recente substitui a anterior. Repetições idênticas e versões antigas preservam os bytes; conflitos de mesma atualização abortam. O snapshot é substituído atomicamente após validação do lote, em execução local com um gravador.
+
+O JSON contém `points` no formato de hidrográficos, `records` com proveniência e `gaps` entre timestamps acima da cadência. Uma cota nula permanece nula, sem preenchimento, e zero permanece medido. Na interface, abra **Histórico → Reproduzir série sintética no Histórico** e selecione esse JSON.
+O navegador lê um recorte de até 24 horas, sem enviar o arquivo ao servidor. O gráfico sintético
+usa a régua de teste e fica independente dos limiares oficiais, do INEA e do mapa SGB.
+
+Uma resposta oficial previamente autorizada pode ser validada sem importar as medições:
+
+```powershell
+python -B -m scripts.research.hydrology.import_ana_stage --validate-observed caminho-do-arquivo.json
+```
+
+Use `-` no lugar do caminho para validar pela entrada padrão. O resumo contém procedência,
+identidade da estação, contagens, intervalos e disponibilidade dos horários de atualização.
+Quando a fonte omite o fuso, a validação preserva essa lacuna. O modo de validação não grava
+artefatos nem transforma a resposta oficial em um arquivo de demonstração.
+
 ```bash
 # Verificar integridade dos 98 artefatos registrados em run_manifest.json sem sobrescrever o manifesto
 python -m scripts.research.hydrology.pipeline --verify-only

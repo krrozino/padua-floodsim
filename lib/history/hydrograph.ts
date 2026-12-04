@@ -268,7 +268,35 @@ export function prepareHistoricalHydrograph(input: {
     };
   }
 
-  const validPoints = parseValidPoints(input.rawPoints);
+  return prepareHydrograph(input.rawPoints, {
+    stationId: station.id,
+    stationName: station.shortName,
+    nativeStageUnit: station.nativeStageUnit,
+    nominalCadenceMinutes: station.nominalCadenceMinutes,
+    retrospectiveThresholds: station.retrospectiveThresholds,
+  });
+}
+
+export function prepareSyntheticAnaHydrograph(
+  rawPoints: readonly RawHydrographPoint[],
+): PreparedHydrographResult {
+  return prepareHydrograph(rawPoints, {
+    stationId: "RHN-58790002",
+    stationName: "Pádua II (série sintética)",
+    nativeStageUnit: "cm",
+    nominalCadenceMinutes: 15,
+    retrospectiveThresholds: [],
+  });
+}
+
+function prepareHydrograph(
+  rawPoints: readonly RawHydrographPoint[],
+  station: Pick<
+    Extract<PreparedHydrographResult, { status: "ready" }>,
+    "stationId" | "stationName" | "nativeStageUnit" | "nominalCadenceMinutes" | "retrospectiveThresholds"
+  >,
+): PreparedHydrographResult {
+  const validPoints = parseValidPoints(rawPoints);
   if (!validPoints) {
     return {
       status: "unavailable",
@@ -289,16 +317,12 @@ export function prepareHistoricalHydrograph(input: {
 
   return {
     status: "ready",
-    stationId: station.id,
-    stationName: station.shortName,
-    nativeStageUnit: station.nativeStageUnit,
-    nominalCadenceMinutes: station.nominalCadenceMinutes,
+    ...station,
     maxGapThresholdMinutes,
     points: validPoints,
     segments,
     gaps,
     ...summary,
-    retrospectiveThresholds: station.retrospectiveThresholds,
     startEpochMs: validPoints[0].epochMs,
     endEpochMs: (validPoints.at(-1) ?? validPoints[0]).epochMs,
   };
