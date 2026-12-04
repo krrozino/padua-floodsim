@@ -14,6 +14,10 @@ import {
   formatHistoricalStage,
   formatTrimmedDecimalPtBr,
 } from "@/lib/history/normalize";
+import {
+  buildCompatibleComparisonReport,
+  formatCompatibleComparisonReportMarkdown,
+} from "@/lib/history/report";
 
 const COMPARABLE_STATIONS = HISTORICAL_STATION_REGISTRY.filter(
   (s) => s.historicalAuditStatus !== "inventory_only_not_audited",
@@ -63,6 +67,25 @@ export function EventComparisonPanel({
     if (!eventA || !eventB) return null;
     return compareHistoricalEventsOnStation(eventA, eventB, stationId);
   }, [eventA, eventB, stationId]);
+
+  const handleDownloadReport = () => {
+    if (comparison?.status !== "compatible" || !eventA || !eventB) {
+      return;
+    }
+    const report = buildCompatibleComparisonReport(comparison, eventA, eventB);
+    if (!report) return;
+    const content = formatCompatibleComparisonReportMarkdown(report);
+    const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    const eventIds = report.events.map((event) => event.id).join("-");
+    anchor.download = `comparacao-historica-${report.stationId}-${eventIds}.md`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <article
@@ -150,10 +173,19 @@ export function EventComparisonPanel({
 
       {comparison?.status === "compatible" && eventA && eventB && (
         <div className="history-compare-result">
-          <p className="history-compare-ref">
-            <strong>Estação avaliada:</strong> {comparison.stationLabel} ·{" "}
-            <span>{comparison.verticalReferenceLabel}</span>
-          </p>
+          <div className="history-compare-ref-row">
+            <p className="history-compare-ref">
+              <strong>Estação avaliada:</strong> {comparison.stationLabel} ·{" "}
+              <span>{comparison.verticalReferenceLabel}</span>
+            </p>
+            <button
+              type="button"
+              className="secondary-action-btn"
+              onClick={handleDownloadReport}
+            >
+              Baixar relatório compatível (.md)
+            </button>
+          </div>
 
           <div className="table-scroll">
             <table className="stages-table history-compare-table">

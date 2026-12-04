@@ -1,0 +1,10 @@
+{
+  "classification": "synthetic_fixture",
+  "sourceOffset": "-03:00",
+  "receivedAt": "2026-01-01T04:30:00Z",
+  "items": [
+    {"codigoestacao":"58790002","Data_Hora_Medicao":"2026-01-01 00:15:00","Data_Atualizacao":"2026-01-01 00:19:00","Cota_Adotada":null,"Cota_Adotada_Status":null},
+    {"codigoestacao":"58790002","Data_Hora_Medicao":"2026-01-01 00:00:00","Data_Atualizacao":"2026-01-01 00:04:00","Cota_Adotada":"0.00","Cota_Adotada_Status":"0"},
+    {"codigoestacao":"58790002","Data_Hora_Medicao":"2026-01-01 01:00:00","Data_Atualizacao":"2026-01-01 01:03:00","Cota_Adotada":"42.00","Cota_Adotada_Status":"1"}
+  ]
+}
