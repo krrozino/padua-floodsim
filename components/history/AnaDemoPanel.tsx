@@ -36,12 +36,13 @@ export function AnaDemoPanel() {
       setState(result.status === "ready" ? result : { status: "error", message: result.message });
     } catch (error) {
       if (current !== selection.current) return;
-      setState({
-        status: "error",
-        message: error instanceof SyntaxError
-          ? "O arquivo selecionado não é um JSON válido."
-          : error instanceof Error ? error.message : "Não foi possível ler o arquivo.",
-      });
+      let message = "Não foi possível ler o arquivo.";
+      if (error instanceof SyntaxError) {
+        message = "O arquivo selecionado não é um JSON válido.";
+      } else if (error instanceof Error) {
+        message = error.message;
+      }
+      setState({ status: "error", message });
     }
   }
 
@@ -55,7 +56,7 @@ export function AnaDemoPanel() {
       </p>
       <label htmlFor="ana-demo-file">Arquivo JSON sintético da ANA</label>{" "}
       <input id="ana-demo-file" type="file" accept=".json,application/json" onChange={readFile} />
-      {state.status === "loading" && <p role="status">Lendo o arquivo de teste…</p>}
+      {state.status === "loading" && <output>Lendo o arquivo de teste…</output>}
       {state.status === "error" && <p role="alert">{state.message}</p>}
       {state.status === "ready" && <HistoricalHydrographViewer hydrograph={state} />}
     </details>

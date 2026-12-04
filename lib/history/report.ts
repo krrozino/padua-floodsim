@@ -48,8 +48,7 @@ function collectPublicCanonicalUrlsForEvent(
   for (const id of provenanceIds) {
     const artifact = artifactById.get(id);
     if (
-      artifact &&
-      artifact.accessStatus === "verified_public" &&
+      artifact?.accessStatus === "verified_public" &&
       isPublicHttpUrl(artifact.url)
     ) {
       urls.add(artifact.url);

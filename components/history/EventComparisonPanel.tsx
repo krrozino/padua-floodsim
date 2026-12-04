@@ -69,7 +69,7 @@ export function EventComparisonPanel({
   }, [eventA, eventB, stationId]);
 
   const handleDownloadReport = () => {
-    if (!comparison || comparison.status !== "compatible" || !eventA || !eventB) {
+    if (comparison?.status !== "compatible" || !eventA || !eventB) {
       return;
     }
     const report = buildCompatibleComparisonReport(comparison, eventA, eventB);

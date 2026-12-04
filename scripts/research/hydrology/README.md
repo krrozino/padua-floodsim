@@ -21,11 +21,11 @@ Pipeline Python reproduzível, isolado da aplicação web (`app/`, `components/`
 
 ### ANA cota 58790002, demonstração local
 
-Em uma worktree Windows com Python 3.11+, escolha um arquivo de saída em um diretório local de D: já existente.
+Em uma worktree Windows com Python 3.11+, gere a série no diretório temporário de D:.
 
 ```powershell
 . 'D:/programations/_operacoes/armazenamento/Usar-Programations.ps1' -Project floodsim
-python -B -m scripts.research.hydrology.import_ana_stage tests/research/fixtures/synthetic/synthetic_ana_stage_rest.json D:/programations/_tmp/floodsim/ana-stage-demo.json
+python -B -m scripts.research.hydrology.import_ana_stage --name demo
 ```
 
 O envelope sintético fornece `classification`, `sourceOffset`, `receivedAt` e `items` com o formato de cota do [manual ANA](https://www.gov.br/ana/pt-br/assuntos/monitoramento-e-eventos-criticos/monitoramento-hidrologico/orientacoes-manuais/manuais/manual-hidrowebservice_publica.pdf/view). A cadência de 15 min e o offset -03:00 são hipóteses da fixture. A importação registra unidade, QC, SHA-256 do lote e os instantes de medição, atualização na fonte e recepção. Uma atualização mais recente substitui a anterior. Repetições idênticas e versões antigas preservam os bytes; conflitos de mesma atualização abortam. O snapshot é substituído atomicamente após validação do lote, em execução local com um gravador.
@@ -36,11 +36,11 @@ usa a régua de teste e fica independente dos limiares oficiais, do INEA e do ma
 
 Uma resposta oficial previamente autorizada pode ser validada sem importar as medições:
 
-```powershell
-python -B -m scripts.research.hydrology.import_ana_stage --validate-observed caminho-do-arquivo.json
+```ash
+python -B -m scripts.research.hydrology.import_ana_stage --validate-observed < resposta-oficial.json
 ```
 
-Use `-` no lugar do caminho para validar pela entrada padrão. O resumo contém procedência,
+O comando recebe a resposta pela entrada padrão. O resumo contém procedência,
 identidade da estação, contagens, intervalos e disponibilidade dos horários de atualização.
 Quando a fonte omite o fuso, a validação preserva essa lacuna. O modo de validação não grava
 artefatos nem transforma a resposta oficial em um arquivo de demonstração.

@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from scripts.research.hydrology.import_ana_stage import import_stage, validate_observed_batch
+from scripts.research.hydrology.import_ana_stage import import_stage, synthetic_destination, validate_observed_batch
 
 
 FIXTURE = Path(__file__).parent / "fixtures/synthetic/synthetic_ana_stage_rest.json"
@@ -15,7 +15,7 @@ class AnaStageImportTests(unittest.TestCase):
     def test_provenance_cadence_order_and_missing_vs_zero(self):
         with TemporaryDirectory() as directory:
             target = Path(directory) / "series.json"
-            import_stage(FIXTURE, target)
+            import_stage(FIXTURE.read_bytes(), target)
             data = json.loads(target.read_bytes())
             self.assertEqual(data["classification"], "synthetic_fixture")
             self.assertEqual(data["stationId"], "RHN-58790002")
@@ -35,31 +35,31 @@ class AnaStageImportTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             target = Path(directory) / "series.json"
             revised = Path(directory) / "revised.json"
-            import_stage(FIXTURE, target)
+            import_stage(FIXTURE.read_bytes(), target)
             baseline = target.read_bytes()
-            import_stage(FIXTURE, target)
+            import_stage(FIXTURE.read_bytes(), target)
             self.assertEqual(target.read_bytes(), baseline)
             data = json.loads(FIXTURE.read_bytes())
             row = data["items"][1]
             row["Cota_Adotada"] = "12"
             revised.write_text(json.dumps(data))
             with self.assertRaisesRegex(ValueError, "mesma atualização"):
-                import_stage(revised, target)
+                import_stage(revised.read_bytes(), target)
             self.assertEqual(target.read_bytes(), baseline)
             row["Data_Atualizacao"] = "2026-01-01 00:23:00.125"
             revised.write_text(json.dumps(data))
             with patch.object(Path, "replace", side_effect=OSError("disco indisponível")):
                 with self.assertRaises(OSError):
-                    import_stage(revised, target)
+                    import_stage(revised.read_bytes(), target)
             self.assertEqual(target.read_bytes(), baseline)
             self.assertEqual(set(Path(directory).iterdir()), {revised, target})
-            import_stage(revised, target)
+            import_stage(revised.read_bytes(), target)
             result = target.read_bytes()
             self.assertEqual(len(json.loads(result)["points"]), 3)
             self.assertEqual(json.loads(result)["points"][0]["qualityFlag"], "adjusted")
             self.assertEqual(json.loads(result)["points"][0]["stageCm"], 12)
-            import_stage(revised, target)
-            import_stage(FIXTURE, target)
+            import_stage(revised.read_bytes(), target)
+            import_stage(FIXTURE.read_bytes(), target)
             self.assertEqual(target.read_bytes(), result)
 
     def test_validate_official_envelope_without_inventing_update_time_or_timezone(self):
@@ -77,5 +77,13 @@ class AnaStageImportTests(unittest.TestCase):
         self.assertEqual(result["sourceHashSha256"], hashlib.sha256(raw).hexdigest())
 
         rows[0]["codigoestacao"] = "00000000"
+        wrong_station = json.dumps({"code": 200, "items": rows}).encode()
         with self.assertRaisesRegex(ValueError, "Estação divergente"):
-            validate_observed_batch(json.dumps({"code": 200, "items": rows}).encode())
+            validate_observed_batch(wrong_station)
+
+    def test_snapshot_name_cannot_escape_the_temp_directory(self):
+        for unsafe_name in ("../escape", "nested/snapshot", "nested\\snapshot", "C:outside", "."):
+            with self.subTest(unsafe_name=unsafe_name):
+                with self.assertRaises(ValueError):
+                    synthetic_destination(unsafe_name)
+        self.assertEqual(synthetic_destination("test-123").name, "floodsim-ana-test-123.json")

@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import math
+from pathlib import Path
 import re
 import sys
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, gettempdir
 
 from .normalize import deduplicate_and_sort
 from .qc import analyze_variable_series
@@ -18,6 +19,8 @@ from .qc import analyze_variable_series
 CLASSIFICATION = "synthetic_fixture"
 STATION = "58790002"
 CADENCE_MIN = 15
+MAX_BATCH_BYTES = 256 * 1024
+QUALITY = {"0": "valid", "1": "suspect", "2": "invalid"}
 CONTRACT = {
     "schemaVersion": 1,
     "classification": CLASSIFICATION,
@@ -28,6 +31,9 @@ CONTRACT = {
 ROUTE = "/EstacoesTelemetricas/HidroinfoanaSerieTelemetricaAdotada/v1"
 MANUAL = "https://www.gov.br/ana/pt-br/assuntos/monitoramento-e-eventos-criticos/monitoramento-hidrologico/orientacoes-manuais/manuais/manual-hidrowebservice_publica.pdf/view"
 FIXTURE_ZONE = timezone(timedelta(hours=-3))
+FIXTURE = Path(__file__).resolve().parents[3] / (
+    "tests/research/fixtures/synthetic/synthetic_ana_stage_rest.json"
+)
 
 
 def instant(raw, zone):
@@ -40,51 +46,72 @@ def instant(raw, zone):
     ).replace("+00:00", "Z")
 
 
+def read_stage(original, code):
+    if code is not None and code not in QUALITY:
+        raise ValueError("Código de qualidade inválido para a cota.")
+    if original is None:
+        return None
+    if code is None:
+        raise ValueError("Cota sem código de qualidade.")
+    if not isinstance(original, str) or not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", original):
+        raise ValueError("Cota em cm deve ser decimal textual ou nula.")
+    value = float(original)
+    if not math.isfinite(value):
+        raise ValueError("Cota não finita.")
+    return value
+
+
+def synthetic_record(item, received, digest):
+    if item["codigoestacao"] != STATION:
+        raise ValueError("Estação divergente.")
+    measured = item["Data_Hora_Medicao"]
+    local, measured_utc = instant(measured, FIXTURE_ZONE)
+    if not measured_utc.endswith(".000000Z"):
+        raise ValueError("A medição sintética deve usar segundos inteiros.")
+    _, updated = instant(item["Data_Atualizacao"], FIXTURE_ZONE)
+    if not measured_utc <= updated <= received:
+        raise ValueError("Sequência medição, atualização e recepção inválida.")
+    original = item["Cota_Adotada"]
+    code = item["Cota_Adotada_Status"]
+    value = read_stage(original, code)
+    flags = ["missing"] if value is None else []
+    if code in ("1", "2"):
+        flags.append(QUALITY[code])
+    return {
+        "classification": CLASSIFICATION, "provider": "ANA_FIXTURE", "station_id": STATION,
+        "variable": "stage_cm", "timestamp_original": measured, "timestamp_local_iso": local,
+        "timestamp_utc_iso": measured_utc, "updated_at_utc": updated, "retrieved_at": received,
+        "value_original": original, "value_normalized": value if code != "2" else None,
+        "unit_original": "cm", "unit_normalized": "cm", "provider_qc": code,
+        "quality_flags": flags, "gauge_reference_id": CONTRACT["gaugeReference"],
+        "gauge_zero_m": None, "vertical_datum": None, "source_hash_sha256": digest,
+        "source_route": ROUTE, "source_url": MANUAL, "parser_version": "ana-stage-fixture-v1",
+    }
+
+
 def parse_batch(raw):
     batch = json.loads(raw)
     if batch["classification"] != CLASSIFICATION or batch["sourceOffset"] != "-03:00":
         raise ValueError("Contrato sintético com fuso -03:00 obrigatório.")
+    if not batch["items"]:
+        raise ValueError("Lote sem observações.")
     _, received = instant(batch["receivedAt"], None)
     digest = hashlib.sha256(raw).hexdigest()
-    records = []
-    for item in batch["items"]:
-        if item["codigoestacao"] != STATION:
-            raise ValueError("Estação divergente.")
-        measured = item["Data_Hora_Medicao"]
-        local, measured_utc = instant(measured, FIXTURE_ZONE)
-        if not measured_utc.endswith("000000Z"):
-            raise ValueError("A medição sintética deve usar segundos inteiros.")
-        _, updated = instant(item["Data_Atualizacao"], FIXTURE_ZONE)
-        if not measured_utc <= updated <= received:
-            raise ValueError("Sequência medição, atualização e recepção inválida.")
-        original = item["Cota_Adotada"]
-        code = item["Cota_Adotada_Status"]
-        if code not in ("0", "1", "2", None) or (original is not None and code is None):
-            raise ValueError("Código de qualidade inválido para a cota.")
-        if original is not None and (not isinstance(original, str)
-                                     or not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", original)):
-            raise ValueError("Cota em cm deve ser decimal textual ou nula.")
-        value = float(original) if original is not None else None
-        if value is not None and not math.isfinite(value):
-            raise ValueError("Cota não finita.")
-        flags = []
-        if original is None:
-            flags.append("missing")
-        if code in ("1", "2"):
-            flags.append("suspect" if code == "1" else "invalid")
-        records.append({
-            "classification": CLASSIFICATION, "provider": "ANA_FIXTURE", "station_id": STATION,
-            "variable": "stage_cm", "timestamp_original": measured, "timestamp_local_iso": local,
-            "timestamp_utc_iso": measured_utc, "updated_at_utc": updated, "retrieved_at": received,
-            "value_original": original, "value_normalized": value if code != "2" else None,
-            "unit_original": "cm", "unit_normalized": "cm", "provider_qc": code,
-            "quality_flags": flags, "gauge_reference_id": CONTRACT["gaugeReference"],
-            "gauge_zero_m": None, "vertical_datum": None, "source_hash_sha256": digest,
-            "source_route": ROUTE, "source_url": MANUAL, "parser_version": "ana-stage-fixture-v1",
-        })
-    if not records:
-        raise ValueError("Lote sem observações.")
-    return records
+    return [synthetic_record(item, received, digest) for item in batch["items"]]
+
+
+def observed_sample(item):
+    if str(item["codigoestacao"]) != STATION:
+        raise ValueError("Estação divergente na resposta oficial.")
+    measured = datetime.fromisoformat(item["Data_Hora_Medicao"])
+    update_text = item.get("Data_Atualizacao")
+    if update_text:
+        updated = datetime.fromisoformat(update_text)
+        if (updated.tzinfo is None) != (measured.tzinfo is None) or updated < measured:
+            raise ValueError("Horário de atualização incompatível com a medição.")
+    code = item.get("Cota_Adotada_Status")
+    stage = read_stage(item.get("Cota_Adotada"), code)
+    return measured, not update_text, "missing" if stage is None else QUALITY[code]
 
 
 def validate_observed_batch(raw: bytes):
@@ -93,38 +120,9 @@ def validate_observed_batch(raw: bytes):
     if batch.get("code") != 200 or not isinstance(batch.get("items"), list) or not batch["items"]:
         raise ValueError("A resposta oficial não contém uma série para validar.")
 
-    measurements = []
-    without_update = 0
-    stage_count = 0
-    quality_counts = {"valid": 0, "suspect": 0, "invalid": 0, "missing": 0}
-    for item in batch["items"]:
-        if str(item["codigoestacao"]) != STATION:
-            raise ValueError("Estação divergente na resposta oficial.")
-        measured = datetime.fromisoformat(item["Data_Hora_Medicao"])
-        update_text = item.get("Data_Atualizacao")
-        if update_text:
-            updated = datetime.fromisoformat(update_text)
-            if (updated.tzinfo is None) != (measured.tzinfo is None) or updated < measured:
-                raise ValueError("Horário de atualização incompatível com a medição.")
-        else:
-            without_update += 1
-
-        stage = item.get("Cota_Adotada")
-        quality = item.get("Cota_Adotada_Status")
-        if quality not in ("0", "1", "2", None):
-            raise ValueError("Código de qualidade desconhecido.")
-        if stage is None:
-            quality_counts["missing"] += 1
-        elif not isinstance(stage, str) or not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", stage):
-            raise ValueError("Cota oficial em formato incompatível.")
-        else:
-            if not math.isfinite(float(stage)) or quality is None:
-                raise ValueError("Cota oficial inválida ou sem código de qualidade.")
-            stage_count += 1
-            quality_counts[{"0": "valid", "1": "suspect", "2": "invalid"}[quality]] += 1
-        measurements.append(measured)
-
-    if any((time.tzinfo is None) != (measurements[0].tzinfo is None) for time in measurements):
+    measurements, without_update, flags = zip(*(observed_sample(item) for item in batch["items"]))
+    explicit_timezone = measurements[0].tzinfo is not None
+    if any((time.tzinfo is not None) != explicit_timezone for time in measurements):
         raise ValueError("Horários de medição combinam bases de tempo incompatíveis.")
     ordered = sorted(set(measurements))
     if ordered[-1] - ordered[0] > timedelta(hours=24):
@@ -132,31 +130,37 @@ def validate_observed_batch(raw: bytes):
     steps = {
         (right - left).total_seconds() for left, right in zip(ordered, ordered[1:])
     }
+    quality_counts = Counter(flags)
     return {
         "classification": "observed_validation",
         "stationId": CONTRACT["stationId"],
         "sourceRoute": ROUTE,
         "sourceHashSha256": hashlib.sha256(raw).hexdigest(),
         "records": len(measurements),
-        "withStage": stage_count,
-        "withoutUpdateTime": without_update,
+        "withStage": len(measurements) - quality_counts["missing"],
+        "withoutUpdateTime": sum(without_update),
         "uniqueMeasurementTimes": len(ordered),
         "measurementDates": sorted({time.date().isoformat() for time in ordered}),
         "measurementIntervalSeconds": sorted(steps),
-        "sourceTimezoneExplicit": measurements[0].tzinfo is not None,
-        "quality": quality_counts,
+        "sourceTimezoneExplicit": explicit_timezone,
+        "quality": {flag: quality_counts[flag] for flag in (*QUALITY.values(), "missing")},
     }
 
 
-def import_stage(source: Path, destination: Path):
-    incoming = parse_batch(source.read_bytes())
-    if destination.exists():
-        snapshot = json.loads(destination.read_bytes())
-        if any(snapshot[key] != value for key, value in CONTRACT.items()):
-            raise ValueError("Destino incompatível com a série sintética.")
-        existing = snapshot["records"]
-    else:
-        existing = []
+def should_replace(row, current):
+    if current is None:
+        return True
+    if row["updated_at_utc"] > current["updated_at_utc"]:
+        row["quality_flags"].append("revised")
+        return True
+    if row["updated_at_utc"] == current["updated_at_utc"] and (
+        row["value_original"], row["provider_qc"]
+    ) != (current["value_original"], current["provider_qc"]):
+        raise ValueError("Observações divergentes na mesma atualização.")
+    return False
+
+
+def merge_records(incoming, existing):
     by_time = {row["timestamp_utc_iso"]: row for row in existing}
     previous = ""
     for row in incoming:
@@ -164,42 +168,48 @@ def import_stage(source: Path, destination: Path):
         if measured < previous:
             row["quality_flags"].append("out_of_order_input")
         previous = measured
-        current = by_time.get(measured)
-        if current:
-            if row["updated_at_utc"] < current["updated_at_utc"]:
-                continue
-            if row["updated_at_utc"] == current["updated_at_utc"]:
-                if (row["value_original"], row["provider_qc"]) != (
-                    current["value_original"], current["provider_qc"]
-                ):
-                    raise ValueError("Observações divergentes na mesma atualização.")
-                continue
-            row["quality_flags"].append("revised")
-        by_time[measured] = row
-
+        if should_replace(row, by_time.get(measured)):
+            by_time[measured] = row
     records, _, _ = deduplicate_and_sort([by_time[key] for key in sorted(by_time)])
-    if records == existing:
-        return
-    points = []
-    for row in records:
-        value = row["value_normalized"]
-        flag = "missing" if value is None else "valid"
-        if value is not None:
-            if row["provider_qc"] == "1":
-                flag = "suspect"
-            elif "revised" in row["quality_flags"]:
-                flag = "adjusted"
-        points.append({"timestampUtc": row["timestamp_utc_iso"].replace(".000000Z", "Z"),
-                       "stageCm": value, "qualityFlag": flag})
+    return records
+
+
+def to_point(row):
+    value = row["value_normalized"]
+    flag = "valid"
+    if value is None:
+        flag = "missing"
+    elif row["provider_qc"] == "1":
+        flag = "suspect"
+    elif "revised" in row["quality_flags"]:
+        flag = "adjusted"
+    return {
+        "timestampUtc": row["timestamp_utc_iso"].replace(".000000Z", "Z"),
+        "stageCm": value,
+        "qualityFlag": flag,
+    }
+
+
+def find_gaps(points):
     gaps = []
     for left, right in zip(points, points[1:]):
         start, end = left["timestampUtc"], right["timestampUtc"]
         minutes = (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds() / 60
         if minutes > CADENCE_MIN:
             gaps.append({"startUtc": start, "endUtc": end, "durationMinutes": minutes})
+    return gaps
 
-    payload = dict(CONTRACT, records=records, points=points, cadenceMinutes=CADENCE_MIN,
-                   gaps=gaps, quality=analyze_variable_series(records, nominal_cadence_min=CADENCE_MIN))
+
+def read_snapshot(destination: Path):
+    if not destination.exists():
+        return []
+    snapshot = json.loads(destination.read_bytes())
+    if any(snapshot.get(key) != value for key, value in CONTRACT.items()):
+        raise ValueError("Destino incompatível com a série sintética.")
+    return snapshot["records"]
+
+
+def write_snapshot(destination: Path, payload):
     temporary = None
     try:
         with NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent,
@@ -213,29 +223,54 @@ def import_stage(source: Path, destination: Path):
             temporary.unlink(missing_ok=True)
 
 
+def import_stage(raw: bytes, destination: Path):
+    incoming = parse_batch(raw)
+    existing = read_snapshot(destination)
+    records = merge_records(incoming, existing)
+    if records == existing:
+        return
+    points = [to_point(row) for row in records]
+    payload = dict(CONTRACT, records=records, points=points, cadenceMinutes=CADENCE_MIN,
+                   gaps=find_gaps(points),
+                   quality=analyze_variable_series(records, nominal_cadence_min=CADENCE_MIN))
+    write_snapshot(destination, payload)
+
+
+def synthetic_destination(name: str):
+    if not re.fullmatch(r"[a-zA-Z0-9-]{1,40}", name):
+        raise ValueError("Use de 1 a 40 letras ASCII, números ou hífens no nome.")
+    root = Path(gettempdir()).resolve()
+    destination = root / ("floodsim-ana-" + name + ".json")
+    if destination.resolve() != destination:
+        raise ValueError("O arquivo de demonstração deve ser local, sem redirecionamento.")
+    return destination
+
+
+def read_stdin():
+    raw = sys.stdin.buffer.read(MAX_BATCH_BYTES + 1)
+    if len(raw) > MAX_BATCH_BYTES:
+        raise ValueError("O lote deve ter até 256 KiB.")
+    return raw
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", help="Arquivo de origem, ou - para validar pela entrada padrão.")
-    parser.add_argument("destination", type=Path, nargs="?")
-    parser.add_argument("--validate-observed", action="store_true",
-                        help="Resume uma resposta oficial de até 24 h sem gravar medições.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--stdin", action="store_true", help="Leia um lote sintético pela entrada padrão.")
+    mode.add_argument("--validate-observed", action="store_true",
+                      help="Resuma uma resposta oficial da entrada padrão, sem gravar medições.")
+    parser.add_argument("--name", default="demo", help="Nome curto do snapshot sintético no diretório temporário.")
     args = parser.parse_args()
     try:
         if args.validate_observed:
-            if args.destination is not None:
-                parser.error("A validação oficial gera somente um resumo na saída padrão.")
-            raw = sys.stdin.buffer.read() if args.source == "-" else Path(args.source).read_bytes()
-            print(json.dumps(validate_observed_batch(raw), ensure_ascii=False))
+            print(json.dumps(validate_observed_batch(read_stdin()), ensure_ascii=False))
             return
-        if args.destination is None or args.source == "-":
-            parser.error("A importação sintética exige arquivos de origem e destino.")
-        source = Path(args.source)
-        if source.resolve() == args.destination.resolve():
-            parser.error("Entrada e saída devem ser arquivos distintos.")
-        import_stage(source, args.destination)
+        destination = synthetic_destination(args.name)
+        raw = read_stdin() if args.stdin else FIXTURE.read_bytes()
+        import_stage(raw, destination)
     except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:
         parser.exit(1, f"Importação recusada: {error}\n")
-    print(args.destination)
+    print(destination)
 
 
 if __name__ == "__main__":
