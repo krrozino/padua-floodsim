@@ -92,7 +92,7 @@ export function AnaRiverCard({
 
       <h2 className="hydro-station-title">{ANA_STATION_NAME}</h2>
       <p className="hydro-station-meta">
-        {ANA_SOURCE} · Estação {ANA_STATION_ID} · Horário de Brasília ({ANA_DISPLAY_ZONE})
+        {synthetic ? `Formato ${ANA_SOURCE}` : ANA_SOURCE} · Estação {ANA_STATION_ID} · Horário de Brasília ({ANA_DISPLAY_ZONE})
       </p>
       <div className="river-grid">
         <div>
@@ -104,7 +104,7 @@ export function AnaRiverCard({
           <strong><ReadingTime value={latest?.measuredAt} /></strong>
         </div>
         <div>
-          <span>Última consulta à fonte</span>
+          <span>{synthetic ? "Horário da geração" : "Última consulta à fonte"}</span>
           <strong><ReadingTime value={snapshot?.retrievedAt} /></strong>
         </div>
       </div>
@@ -128,7 +128,10 @@ export function AnaRiverCard({
           </table>
         </div>
       )}
-      <small>O painel consulta a série a cada 5 minutos. O mapa SGB mantém sua seleção independente.</small>
+      <small>
+        {synthetic ? "Horários de medição simulados. " : ""}
+        O painel consulta a série a cada 5 minutos. O mapa SGB mantém sua seleção independente.
+      </small>
     </article>
   );
 }

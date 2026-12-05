@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { ANA_POLL_MS, ANA_STATION_ID, type AnaReading } from "../lib/hydro/anaContract";
+import { ANA_DEMO_MODE, ANA_POLL_MS, ANA_STATION_ID, isAnaReading, type AnaReading } from "../lib/hydro/anaContract";
 
 const endpoint = `/api/hydro/observations?provider=ana&station=${ANA_STATION_ID}`;
 const measuredAt = "2026-11-25T02:45:00.000Z";
@@ -160,8 +160,32 @@ test("leitores não aceitam refresh ou estação alheia e ficam indisponíveis p
   expect(await legacy.json()).toMatchObject({
     status: "unavailable", latestStage: null, message: expect.stringMatching(/homologação/i),
   });
+  expect((await request.get(endpoint + "&demo=1")).status()).toBe(400);
   const ana = await request.get(endpoint);
-  expect(ana.status()).toBe(503);
   expect(ana.headers()["cache-control"]).toBe("no-store");
-  expect(await ana.json()).toEqual({ classification: "observed", snapshot: null, status: "unavailable" });
+  if (process.env.FLOODSIM_ANA_MODE === ANA_DEMO_MODE) {
+    expect(ana.status()).toBe(200);
+    const body: unknown = await ana.json();
+    expect(isAnaReading(body)).toBe(true);
+    expect(body).toMatchObject({ status: "fresh", classification: "synthetic" });
+  } else {
+    expect(ana.status()).toBe(503);
+    expect(await ana.json()).toEqual({ classification: "observed", snapshot: null, status: "unavailable" });
+  }
+});
+test("Rio Agora em modo demo lê uma série sintética real do endpoint local", async ({ page }) => {
+  test.skip(process.env.FLOODSIM_ANA_MODE !== ANA_DEMO_MODE, "requer inicialização com modo demo");
+  await stubExternalMap(page);
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.getByRole("link", { name: "Monitoramento", exact: true }).click();
+  const card = page.locator("#monitoring-section-card");
+  await expect(card).toHaveAttribute("data-classification", "mock");
+  await expect(card).toContainText("Demonstração com dados sintéticos");
+  await expect(card).toContainText("Formato ANA HidroWebService · Estação 58790002");
+  await expect(card).toContainText("Horários de medição simulados");
+  await expect(card).toContainText("Horário da geração");
+  await expect(card).toContainText("0,00 m");
+  const table = card.getByRole("table", { name: "Cotas das últimas 24 horas" });
+  await expect(table.getByRole("row")).toHaveCount(97);
+  await expect(table.getByRole("cell", { name: "Sem cota válida" })).toHaveCount(1);
 });

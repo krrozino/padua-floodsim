@@ -6,6 +6,8 @@ import test from "node:test";
 import { ANA_POLL_MS, ANA_STALE_MS, ANA_WINDOW_MS, isAnaSnapshot } from "../../../lib/hydro/anaContract.ts";
 import { normalizeAnaSeries } from "../../../lib/hydro/anaSeries.ts";
 import { anaSnapshotLocation, createAnaUpdater, readAnaSnapshot } from "../../../lib/hydro/anaSnapshot.ts";
+import { createAnaSyntheticSnapshot } from "../../../lib/hydro/anaSynthetic.ts";
+import { isLiveIneaMonitoringEnabled } from "../../../lib/hydro/httpPolicy.ts";
 import { createAnaAdapter } from "../../../lib/hydro/providers/anaAdapter.ts";
 
 const BASE_TIME = Date.parse("2026-06-01T15:06:00.000Z");
@@ -20,6 +22,33 @@ function reading(minute: string, cota: string | null, updatedAt = "12:05:00.0", 
     Cota_Adotada_Status: status,
   };
 }
+
+test("the read-only ANA demo builds a 24-hour synthetic series with a valid zero and a gap", () => {
+  const generatedAt = new Date(BASE_TIME);
+  const demo = createAnaSyntheticSnapshot(generatedAt);
+  assert.ok(isAnaSnapshot(demo));
+  assert.equal(demo.classification, "synthetic");
+  assert.equal(demo.stationId, "58790002");
+  assert.equal(demo.retrievedAt, generatedAt.toISOString());
+  assert.equal(demo.sourceOffset, "-03:00");
+  assert.equal(demo.rows.length, 96);
+  assert.deepEqual(demo.rows.slice(0, 3).map((row) => row.stageM), [0, 1.5725, null]);
+  assert.ok(demo.rows.every((row, index) => index === 0 ||
+    Date.parse(demo.rows[index-1].measuredAt) - Date.parse(row.measuredAt) === 15 * 60_000));
+  const oldestAge = BASE_TIME - Date.parse(demo.rows[95].measuredAt);
+  assert.ok(oldestAge > ANA_WINDOW_MS - 15 * 60_000 && oldestAge < ANA_WINDOW_MS);
+  assert.deepEqual(createAnaSyntheticSnapshot(generatedAt), demo);
+
+  const env = {
+    FLOODSIM_ANA_MODE: "demo",
+    FLOODSIM_ENABLE_LIVE_INEA: "true",
+    FLOODSIM_ANA_SYNTHETIC_SNAPSHOT: join(tmpdir(), "unused-snapshot.json"),
+    FLOODSIM_ANA_OBSERVED_SNAPSHOT: join(tmpdir(), "unused-observed.json"),
+  };
+  assert.equal(anaSnapshotLocation(env).path, null);
+  assert.equal(isLiveIneaMonitoringEnabled(env), false);
+  assert.equal(isLiveIneaMonitoringEnabled({ FLOODSIM_ENABLE_LIVE_INEA: "true" }), true);
+});
 
 test("ANA validates station and dates, converts cm, orders and resolves revisions", () => {
   const payload = series([

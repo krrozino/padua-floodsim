@@ -2,6 +2,7 @@ export const ANA_STATION_ID = "58790002";
 export const ANA_STATION_NAME = "Santo Antônio de Pádua II";
 export const ANA_SOURCE = "ANA HidroWebService";
 export const ANA_DISPLAY_ZONE = "America/Sao_Paulo";
+export const ANA_DEMO_MODE = "demo";
 export const ANA_POLL_MS = 5 * 60_000;
 export const ANA_WINDOW_MS = 24 * 60 * 60_000;
 export const ANA_STALE_MS = 45 * 60_000;

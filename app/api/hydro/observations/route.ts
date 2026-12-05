@@ -4,8 +4,9 @@ import {
   buildHydroCacheControlHeader,
   validateHydroQueryParams,
 } from "@/lib/hydro/httpPolicy";
-import { ANA_STATION_ID } from "@/lib/hydro/anaContract";
+import { ANA_DEMO_MODE, ANA_STATION_ID, type AnaReading } from "@/lib/hydro/anaContract";
 import { readAnaSnapshot } from "@/lib/hydro/anaSnapshot";
+import { createAnaSyntheticSnapshot } from "@/lib/hydro/anaSynthetic";
 import { hydroMonitoringService } from "@/lib/hydro/service";
 
 export const runtime = "nodejs";
@@ -20,7 +21,9 @@ export async function GET(request: NextRequest) {
         [...params.keys()].some((key) => key !== "provider" && key !== "station")) {
       return NextResponse.json({ error: "invalid_ana_query" }, { status: 400, headers });
     }
-    const reading = await readAnaSnapshot();
+    const reading: AnaReading = process.env.FLOODSIM_ANA_MODE === ANA_DEMO_MODE
+      ? { status: "fresh", classification: "synthetic", snapshot: createAnaSyntheticSnapshot(new Date()) }
+      : await readAnaSnapshot();
     return NextResponse.json(reading, {
       status: reading.status === "unavailable" ? 503 : 200,
       headers,
