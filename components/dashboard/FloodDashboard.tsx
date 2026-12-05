@@ -20,8 +20,7 @@ import { ScenarioAreaChart } from "@/components/dashboard/ScenarioAreaChart";
 import { ScenarioComparisonCard } from "@/components/dashboard/ScenarioComparisonCard";
 import type { HistoricalMapAssociationSelection } from "@/components/history/EventDetailPanel";
 import { FloodHistorySection } from "@/components/history/FloodHistorySection";
-import { HydroMonitoringCard } from "@/components/monitoring/HydroMonitoringCard";
-import { useHydroMonitoring } from "@/lib/hydro/useHydroMonitoring";
+import { AnaRiverCard } from "@/components/monitoring/AnaRiverCard";
 import {
   formatFloodArea,
   type DerivedFloodAreaResult,
@@ -334,7 +333,6 @@ export function FloodDashboard() {
     readonly geojson: FloodGeometry | null;
   }>({ levelCm: 550, geojson: null });
 
-  const monitoring = useHydroMonitoring();
   const mapPanelRef = useRef<HTMLElement | null>(null);
   const realtimeCardRef = useRef<HTMLElement | null>(null);
 
@@ -1259,12 +1257,7 @@ export function FloodDashboard() {
               catalogAreaDivergences={catalogAreaDivergences}
             />
 
-            {/* Real INEA Hydro Monitoring Card */}
-            <HydroMonitoringCard
-              cardRef={realtimeCardRef}
-              monitoring={monitoring}
-              id="realtime-card"
-            />
+            <AnaRiverCard cardRef={realtimeCardRef} />
 
             {/* Map Legend & Sources Card */}
             <article className="card">
@@ -1313,10 +1306,7 @@ export function FloodDashboard() {
 
         {/* View B: Monitoramento do Rio Pomba */}
         {activeSection === "monitoramento" && (
-          <MonitoringSection
-            monitoring={monitoring}
-            onGoToMap={handleGoToMap}
-          />
+          <MonitoringSection onGoToMap={handleGoToMap} />
         )}
 
         {/* View C: Dados e fontes */}

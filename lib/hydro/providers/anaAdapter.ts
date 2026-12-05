@@ -1,0 +1,65 @@
+import { ANA_MAX_BYTES, ANA_STATION_ID } from "../anaContract.ts";
+
+const ANA_ENDPOINT = "https://www.ana.gov.br/hidrowebservice/EstacoesTelemetricas";
+const TIMEOUT_MS = 10_000;
+const TOKEN_REUSE_MS = 55 * 60_000;
+
+export function createAnaAdapter(options: {
+  identifier: string;
+  password: string;
+  fetcher?: typeof fetch;
+  now?: () => number;
+}) {
+  const fetcher = options.fetcher ?? fetch;
+  const now = options.now ?? Date.now;
+  let session: { token: string; expiresAt: number } | null = null;
+
+  async function getJson(url: string, headers: HeadersInit, signal: AbortSignal): Promise<unknown> {
+    const response = await fetcher(url, { headers, signal, cache: "no-store", redirect: "error" });
+    if (!response.ok || !response.body) {
+      if (response.status === 401) session = null;
+      await response.body?.cancel();
+      throw new Error("ANA request unsuccessful");
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let size = 0;
+    let body = "";
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > ANA_MAX_BYTES) throw new Error("ANA response too large");
+        body += decoder.decode(value, { stream: true });
+      }
+      return JSON.parse(body + decoder.decode());
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
+  }
+
+  return async () => {
+    const signal = AbortSignal.timeout(TIMEOUT_MS);
+    if (!session || session.expiresAt <= now()) {
+      const expiresAt = now() + TOKEN_REUSE_MS;
+      const auth = await getJson(`${ANA_ENDPOINT}/OAUth/v1`, {
+        Identificador: options.identifier,
+        Senha: options.password,
+      }, signal) as { status?: unknown; code?: unknown; items?: { tokenautenticacao?: unknown } } | null;
+      const token = auth?.items?.tokenautenticacao;
+      if (auth?.code !== 200 || typeof token !== "string" || !/^[A-Za-z0-9._~+/=-]+$/.test(token)) {
+        throw new Error("ANA authentication contract invalid");
+      }
+      session = { token, expiresAt };
+    }
+    const query = new URLSearchParams({
+      CodigoDaEstacao: ANA_STATION_ID,
+      TipoFiltroData: "DATA_LEITURA",
+      RangeIntervaloDeBusca: "HORA_24",
+    });
+    return getJson(`${ANA_ENDPOINT}/HidroinfoanaSerieTelemetricaAdotada/v1?${query}`, {
+      Authorization: `Bearer ${session.token}`,
+    }, signal);
+  };
+}
