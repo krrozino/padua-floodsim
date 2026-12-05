@@ -3994,3 +3994,27 @@ a {
     margin-top: 6px;
   }
 }
+
+.ana-stage-table {
+  max-height: 24rem;
+  overflow: auto;
+  margin-block: 1rem;
+}
+
+.ana-stage-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.ana-stage-table caption {
+  text-align: start;
+  font-weight: 600;
+}
+
+.ana-stage-table th,
+.ana-stage-table td {
+  padding: 0.4rem;
+  text-align: start;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}

@@ -1,11 +1,10 @@
 "use client";
 
-import { HydroMonitoringCard } from "@/components/monitoring/HydroMonitoringCard";
+import { AnaRiverCard } from "@/components/monitoring/AnaRiverCard";
 import {
   HYDRO_STATIONS,
   formatStationIdentifiers,
 } from "@/lib/hydro/stations";
-import type { HydroMonitoringState } from "@/lib/hydro/useHydroMonitoring";
 import { SGB_AREA_METHOD_ID, formatHectares } from "@/lib/sgb/area";
 import {
   SGB_AREA_SNAPSHOT_BY_LEVEL,
@@ -24,10 +23,8 @@ function formatStageMeters(levelCm: number): string {
 }
 
 export function MonitoringSection({
-  monitoring,
   onGoToMap,
 }: Readonly<{
-  monitoring: HydroMonitoringState;
   onGoToMap: () => void;
 }>) {
   return (
@@ -40,9 +37,7 @@ export function MonitoringSection({
           <div>
             <h2 id="monitoring-page-title">Monitoramento do Rio Pomba</h2>
             <p>
-              Acompanhamento hidrológico observado a partir de estação oficial do
-              INEA em Santo Antônio de Pádua e inventário das estações catalogadas
-              na bacia local.
+              Leituras da estação Santo Antônio de Pádua II e inventário das estações da bacia local.
             </p>
           </div>
           <button
@@ -62,10 +57,7 @@ export function MonitoringSection({
 
         <div className="monitoring-layout">
           <div className="monitoring-primary">
-            <HydroMonitoringCard
-              monitoring={monitoring}
-              id="monitoring-section-card"
-            />
+            <AnaRiverCard id="monitoring-section-card" />
           </div>
 
           <div className="monitoring-secondary">

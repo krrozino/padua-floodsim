@@ -4,13 +4,30 @@ import {
   buildHydroCacheControlHeader,
   validateHydroQueryParams,
 } from "@/lib/hydro/httpPolicy";
+import { ANA_STATION_ID } from "@/lib/hydro/anaContract";
+import { readAnaSnapshot } from "@/lib/hydro/anaSnapshot";
 import { hydroMonitoringService } from "@/lib/hydro/service";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
-  const queryCheck = validateHydroQueryParams(request.nextUrl.searchParams);
+  const params = request.nextUrl.searchParams;
+  if (params.getAll("provider").includes("ana")) {
+    const headers = { "Cache-Control": "no-store" };
+    if (params.getAll("provider").length !== 1 || params.getAll("station").length > 1 ||
+        (params.has("station") && params.get("station") !== ANA_STATION_ID) ||
+        [...params.keys()].some((key) => key !== "provider" && key !== "station")) {
+      return NextResponse.json({ error: "invalid_ana_query" }, { status: 400, headers });
+    }
+    const reading = await readAnaSnapshot();
+    return NextResponse.json(reading, {
+      status: reading.status === "unavailable" ? 503 : 200,
+      headers,
+    });
+  }
+
+  const queryCheck = validateHydroQueryParams(params);
   if (!queryCheck.ok) {
     return NextResponse.json(
       {
