@@ -31,14 +31,18 @@ export function normalizeAnaSeries(
     throw new Error("ANA series contract invalid");
   }
 
+  const retrievedAtMs = retrievedAt.getTime();
   const byInstant = new Map<string, { stage: AnaStage; conflict: boolean }>();
   for (const row of envelope.items) {
     if (!row || row.codigoestacao !== ANA_STATION_ID) throw new Error("ANA station mismatch");
     const measuredAt = anaInstant(row.Data_Hora_Medicao, sourceOffset);
     const measurement = Date.parse(measuredAt);
-    if (measurement > retrievedAt.getTime()) throw new Error("ANA measurement in future");
-    if (measurement < retrievedAt.getTime() - ANA_WINDOW_MS) continue;
+    if (measurement > retrievedAtMs) throw new Error("ANA measurement in future");
     const updatedAt = row.Data_Atualizacao == null ? null : anaInstant(row.Data_Atualizacao, sourceOffset);
+    if (updatedAt !== null && Date.parse(updatedAt) > retrievedAtMs) {
+      throw new Error("ANA revision in future");
+    }
+    if (measurement < retrievedAtMs - ANA_WINDOW_MS) continue;
     const cota = row.Cota_Adotada;
     const stageM = row.Cota_Adotada_Status === "0" && typeof cota === "string" &&
       /^-?\d+(?:\.\d+)?$/.test(cota) && Number.isFinite(Number(cota)) ? Number(cota) / 100 : null;

@@ -56,7 +56,8 @@ export function isAnaSnapshot(value: unknown): value is AnaSnapshot {
   return snapshot.rows.every((row: unknown) => {
     if (!row || typeof row !== "object") return false;
     const { measuredAt, updatedAt, stageM } = row as Partial<AnaStage>;
-    if (!isUtcInstant(measuredAt) || (updatedAt !== null && !isUtcInstant(updatedAt)) ||
+    if (!isUtcInstant(measuredAt) ||
+        (updatedAt !== null && (!isUtcInstant(updatedAt) || Date.parse(updatedAt) > retrievedAt)) ||
         (stageM !== null && (typeof stageM !== "number" || !Number.isFinite(stageM)))) return false;
     const timestamp = Date.parse(measuredAt);
     if (timestamp > retrievedAt || timestamp < retrievedAt - ANA_WINDOW_MS || timestamp >= previous) {

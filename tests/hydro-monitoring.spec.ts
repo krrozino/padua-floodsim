@@ -51,14 +51,21 @@ async function stubExternalMap(page: Page) {
   });
 }
 
-test("Rio Agora apresenta origem, zero, lacunas e horários e reconsulta o snapshot", async ({ page }) => {
+test("Rio Agora reconsulta e recupera após snapshot inválido ou indisponível", async ({ page }) => {
   await page.clock.install({ time: new Date(retrievedAt) });
   await stubExternalMap(page);
   let polls = 0;
   await page.route(`**${endpoint}`, async (route) => {
     polls++;
-    const status = polls === 1 ? "fresh" : polls === 2 ? "stale" : "unavailable";
-    await route.fulfill({ status: status === "unavailable" ? 503 : 200, json: synthetic(status) });
+    const responses = [
+      synthetic("fresh"), synthetic("stale"), synthetic("fresh", 9),
+      synthetic("fresh", 1.25), synthetic("unavailable"), synthetic("fresh", 1.5),
+    ];
+    const reading = responses[polls - 1] ?? responses[5];
+    if (polls === 3 && reading.snapshot) {
+      reading.snapshot.rows[0].updatedAt = "2026-11-26T02:45:00.000Z";
+    }
+    await route.fulfill({ status: reading.status === "unavailable" ? 503 : 200, json: reading });
   });
   await page.goto("/", { waitUntil: "domcontentloaded" });
   const card = page.locator("#realtime-card");
@@ -79,7 +86,17 @@ test("Rio Agora apresenta origem, zero, lacunas e horários e reconsulta o snaps
   await page.clock.fastForward(ANA_POLL_MS + 1_000);
   await expect(card.getByRole("status")).toHaveText("Indisponível");
   await expect(table).toHaveCount(0);
-  expect(polls).toBe(3);
+  await expect(card.getByText("9,00 m", { exact: true })).toHaveCount(0);
+  await page.clock.fastForward(ANA_POLL_MS + 1_000);
+  await expect(card.getByRole("status")).toHaveText("Atualizado");
+  await expect(card).toContainText("1,25 m");
+  await page.clock.fastForward(ANA_POLL_MS + 1_000);
+  await expect(card.getByRole("status")).toHaveText("Indisponível");
+  await expect(table).toHaveCount(0);
+  await page.clock.fastForward(ANA_POLL_MS + 1_000);
+  await expect(card.getByRole("status")).toHaveText("Atualizado");
+  await expect(card).toContainText("1,50 m");
+  expect(polls).toBe(6);
 });
 
 test("leitura ANA e mapa SGB são independentes, inclusive em tela estreita", async ({ page }) => {
@@ -98,6 +115,30 @@ test("leitura ANA e mapa SGB são independentes, inclusive em tela estreita", as
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.getByRole("link", { name: "Monitoramento", exact: true }).click();
   await expect(page.locator("#monitoring-section-card").getByRole("table")).toBeVisible();
+});
+
+test("Dados e fontes e metodologia atribuem Rio Agora à ANA e preservam as referências", async ({ page }) => {
+  await stubExternalMap(page);
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.getByRole("link", { name: "Dados e fontes", exact: true }).click();
+  const sources = page.locator("article").filter({ hasText: "Rio Agora — ANA HidroWebService" });
+  await expect(sources).toContainText("Santo Antônio de Pádua II (58790002)");
+  await expect(sources).toContainText("Referência documental legada");
+  await expect(sources).toContainText("INEA 213042120 / ANA FLU 58774000");
+  await expect(sources.getByRole("link", { name: /Documentação ANA/ })).toHaveAttribute(
+    "href", "https://www.ana.gov.br/hidrowebservice/swagger-ui/index.html",
+  );
+
+  await page.getByRole("link", { name: "Sobre e metodologia", exact: true }).click();
+  const methodology = page.locator("article").filter({
+    has: page.getByRole("heading", { name: "Independência entre Rio Agora e cenários SGB" }),
+  });
+  await expect(methodology).toContainText("ANA HidroWebService");
+  await expect(methodology).toContainText("Santo Antônio de Pádua II (58790002)");
+  await expect(methodology).toContainText("não seleciona nem altera automaticamente as manchas");
+  await expect(methodology).toContainText("datum vertical");
+  await expect(methodology).toContainText("INEA 213042120 (ANA FLU 58774000)");
+  await expect(page.getByRole("note")).toContainText("Esta plataforma não substitui os alertas");
 });
 
 test("leitores não aceitam refresh ou estação alheia e ficam indisponíveis por padrão", async ({ request }) => {

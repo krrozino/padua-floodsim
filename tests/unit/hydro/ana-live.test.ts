@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { ANA_POLL_MS, ANA_STALE_MS, ANA_WINDOW_MS } from "../../../lib/hydro/anaContract.ts";
+import { ANA_POLL_MS, ANA_STALE_MS, ANA_WINDOW_MS, isAnaSnapshot } from "../../../lib/hydro/anaContract.ts";
 import { normalizeAnaSeries } from "../../../lib/hydro/anaSeries.ts";
 import { anaSnapshotLocation, createAnaUpdater, readAnaSnapshot } from "../../../lib/hydro/anaSnapshot.ts";
 import { createAnaAdapter } from "../../../lib/hydro/providers/anaAdapter.ts";
@@ -23,19 +23,57 @@ function reading(minute: string, cota: string | null, updatedAt = "12:05:00.0", 
 
 test("ANA validates station and dates, converts cm, orders and resolves revisions", () => {
   const payload = series([
-    reading("02", "167.25"), reading("03", "0.00"),
+    reading("02", "167.25"), { ...reading("03", "0.00"), Data_Atualizacao: null },
     reading("04", "102", "12:05:00.0", "1"),
-    reading("01", null), reading("02", "240", "12:06:00.1"),
-    reading("02", "240", "12:06:00.1"), reading("00", "500"), reading("00", "501"),
+    reading("01", null), reading("02", "240", "12:06:00.0"),
+    reading("02", "240", "12:06:00.0"), reading("00", "500"), reading("00", "501"),
   ]);
   const snapshot = normalizeAnaSeries(payload, new Date(BASE_TIME), "-03:00", "synthetic");
   assert.deepEqual(snapshot.rows.map((row) => row.stageM), [null, 0, 2.4, null, null]);
   assert.equal(snapshot.rows[1].measuredAt, "2026-06-01T15:03:00.000Z");
-  assert.equal(snapshot.rows[2].updatedAt, "2026-06-01T15:06:00.100Z");
+  assert.equal(snapshot.rows[1].updatedAt, null);
+  assert.equal(snapshot.rows[2].updatedAt, "2026-06-01T15:06:00.000Z");
   assert.equal(snapshot.retrievedAt, "2026-06-01T15:06:00.000Z");
   assert.throws(() => normalizeAnaSeries(series([{ ...reading("00", "1"), codigoestacao: "58774000" }]), new Date(BASE_TIME), "-03:00", "synthetic"), /station/);
   assert.throws(() => normalizeAnaSeries(series([{ ...reading("00", "1"), Data_Hora_Medicao: "2026-02-30 12:00:00" }]), new Date(BASE_TIME), "-03:00", "synthetic"), /timestamp/);
   assert.throws(() => normalizeAnaSeries(series([reading("07", "1")]), new Date(BASE_TIME), "-03:00", "synthetic"), /future/);
+});
+
+test("a future ANA revision cannot replace an existing valid zero", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ana-future-revision-"));
+  t.after(async () => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "demo.json");
+  const location = { path, classification: "synthetic" as const };
+  let tick = BASE_TIME;
+  let payload = series([reading("05", "0", "12:04:00.0")]);
+  const now = () => tick;
+  const updater = createAnaUpdater({
+    ...location,
+    now,
+    collect: async () => normalizeAnaSeries(payload, new Date(tick), "-03:00", "synthetic"),
+  });
+  assert.equal(await updater.refresh(), "saved");
+  const previous = await readFile(path);
+  const valid = (await readAnaSnapshot(location, now)).snapshot;
+  assert.ok(valid);
+  assert.equal(valid.rows[0].stageM, 0);
+  assert.equal(valid.rows[0].updatedAt, "2026-06-01T15:04:00.000Z");
+
+  tick += ANA_POLL_MS;
+  payload = series([
+    reading("05", "0"),
+    { ...reading("05", "900"), Data_Atualizacao: "2026-06-02 12:05:00.0" },
+  ]);
+  const adulterated = {
+    ...valid,
+    rows: [{ ...valid.rows[0], stageM: 9, updatedAt: "2026-06-02T15:05:00.000Z" }],
+  };
+  await assert.rejects(updater.refresh(), /revision in future/);
+  assert.deepEqual(await readFile(path), previous);
+  assert.equal((await readAnaSnapshot(location, now)).snapshot?.rows[0].stageM, 0);
+  assert.equal(isAnaSnapshot(adulterated), false);
+  await writeFile(path, JSON.stringify(adulterated));
+  assert.equal((await readAnaSnapshot(location, now)).status, "unavailable");
 });
 
 test("ANA collector is independent of reads, serializes writers and respects cadence", async (t) => {
