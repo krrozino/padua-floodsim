@@ -54,3 +54,51 @@ test("Histórico exibe metadados e baixa somente procedência", async ({ page })
   expect(report).not.toMatch(forbidden);
   expect(report).not.toMatch(/INEA 213042120|Fonte revisada|412 cm|423 cm/);
 });
+
+test("Histórico filtra medições verificadas e mantém a comparação independente no celular", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.route("**/api/sgb/flood?*", (route) => route.fulfill({ json: syntheticSgbPayload(425) }));
+  await page.goto("/");
+  await page.getByRole("link", { name: "Histórico", exact: true }).click();
+  const cards = page.locator(".history-event-card");
+  const station = page.locator("#history-filter-station");
+  const year = page.locator("#history-filter-year");
+  const classification = page.locator("#history-filter-class");
+  await page.locator("#history-filter-sort").selectOption("oldest_first");
+  await station.selectOption("INEA-213042120");
+  await year.selectOption("2022");
+  await classification.selectOption("documented_urban_flood");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.nth(0)).toContainText("HIST-2022-01-08");
+  await expect(cards.nth(1)).toContainText("HIST-2022-02-04");
+  await station.selectOption("RHN-58788600");
+  await year.selectOption("2020");
+  await classification.selectOption("elevated_hydrological_event");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("HIST-2020-02-28");
+  await page.getByRole("button", { name: "Limpar filtros" }).click();
+  await expect(cards).toHaveCount(13);
+  await expect(cards.first()).toContainText("HIST-2026-03-21");
+
+  const decree = "https://www.santoantoniodepadua.rj.gov.br/portal/arquivo/2/2020/01-janeiro/decreto_no_007-20_.pdf";
+  await cards.filter({ hasText: "HIST-2020-01-25" }).click();
+  await expect(page.getByRole("link", { name: /Decreto Municipal nº 007\/2020/ })).toHaveAttribute("href", decree);
+  const sheetDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Baixar ficha de procedência (Markdown)" }).click();
+  const sheet = await readFile(await (await sheetDownload).path(), "utf8");
+  expect(sheet).toContain(decree);
+  expect(sheet).not.toMatch(forbidden);
+
+  await page.locator("#hist-cmp-station").selectOption("INEA-213042120");
+  await page.locator("#hist-cmp-event-b").selectOption("HIST-2022-02-04");
+  const compare = page.getByRole("button", { name: "Baixar comparação documental (Markdown)" });
+  const comparisonDownload = page.waitForEvent("download");
+  await compare.click();
+  const comparison = await readFile(await (await comparisonDownload).path(), "utf8");
+  expect(comparison).toContain("INEA 213042120");
+  expect(comparison).toContain("HIST-2022-02-04");
+  expect(comparison).not.toMatch(forbidden);
+  await page.locator("#hist-cmp-event-b").selectOption("HIST-2022-01-08");
+  await expect(compare).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});

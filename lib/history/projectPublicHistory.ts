@@ -1,5 +1,6 @@
 // This projection runs in the server page. Client components import only the public contract.
 import { HISTORICAL_FLOOD_EVENTS, PROVENANCE_ARTIFACTS } from "./catalog.ts";
+import { hasVerifiedStationMeasurement } from "./analysis.ts";
 import type { HistoricalFloodEvent, ProvenanceArtifact, StationEventObservation } from "./contract.ts";
 import type { HistoryStationStatus, PublicHistory, PublicReference, PublicStation } from "./publicHistory.ts";
 
@@ -32,6 +33,7 @@ const approvedReferences = new Map([
   ["PROV-SGB-SAH-2024",{"label":"SGB · relatório anual SAH-Pomba 2024","url":"https://rigeo.sgb.gov.br/bitstream/doc/24903/1/relatorio_anual_2024_sah_pomba.pdf"}],
   ["PROV-SGB-SAH-2023",{"label":"SGB · relatório anual SAH-Pomba 2023","url":"https://rigeo.sgb.gov.br/bitstream/doc/23915/1/relatorio_anual_sah_rio%20Pomba_2023.pdf"}],
   ["PROV-SGB-SAH-2022",{"label":"SGB · relatório anual SAH-Pomba 2022","url":"https://rigeo.sgb.gov.br/bitstream/doc/22818/1/relatorio_anual_2022_sah_pomba.pdf"}],
+  ["PROV-DECRETO-007-2020",{"label":"Prefeitura · Decreto Municipal nº 007/2020, art. 1º, p. 1","url":"https://www.santoantoniodepadua.rj.gov.br/portal/arquivo/2/2020/01-janeiro/decreto_no_007-20_.pdf"}],
   ["PROV-DECRETO-004-2022",{"label":"Prefeitura · Decreto Municipal nº 004/2022","url":"https://www.santoantoniodepadua.rj.gov.br/portal/arquivo/2/2022/01-janeiro/decreto_no_004-22.pdf"}],
   ["PROV-DECRETO-002-2023",{"label":"Prefeitura · Decreto Municipal nº 002/2023","url":"https://www.santoantoniodepadua.rj.gov.br/portal/arquivo/2/2023/decreto_no_002-23_-_institui_gabinete_de_crise_-_enchente.pdf"}],
   ["PROV-DECRETO-025-2026",{"label":"Prefeitura · Decreto Municipal nº 025/2026","url":"https://www.santoantoniodepadua.rj.gov.br/portal/arquivo/2/2026/03_marco/decreto_no_025-26_-__declara_situacao_de_emergencia_-_inundacao_180_dias.pdf.pdf"}],
@@ -81,7 +83,11 @@ export function projectPublicHistory(
         classification,
         stations: event.stationObservations
           .filter(({ stationId }) => stationIds.has(stationId))
-          .map(({ stationId, availability }) => ({ stationId, status: publicStatus[availability] ?? "unavailable" })),
+          .map(({ stationId, availability }) => ({
+            stationId,
+            status: publicStatus[availability] ?? "unavailable",
+            hasVerifiedMeasurement: hasVerifiedStationMeasurement(event, stationId),
+          })),
         references: publicReferences(event, artifacts),
       }];
     }),

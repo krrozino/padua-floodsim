@@ -19,7 +19,7 @@ export type PublicHistoryEvent = {
   start: string;
   end: string;
   classification: "documented_urban_flood" | "elevated_hydrological_event";
-  stations: { stationId: string; status: HistoryStationStatus }[];
+  stations: { stationId: string; status: HistoryStationStatus; hasVerifiedMeasurement: boolean }[];
   references: PublicReference[];
 };
 

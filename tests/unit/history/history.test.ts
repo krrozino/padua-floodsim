@@ -211,8 +211,8 @@ describe("R02-E Historical flood catalog, manifest reconciliation, and provenanc
     assert.equal(decree.sha256, null);
     assert.equal(source.sha256, null);
     assert.equal(source.sizeBytes, null);
-    assert.equal(source.accessStatus, "blocked_direct_access");
-    assert.match(source.verificationNote ?? "", /Antigravity/);
+    assert.equal(source.accessStatus, "verified_public");
+    assert.match(source.verificationNote ?? "", /Antigravity.*HTTP 403.*HTTP 200/);
     assert.equal(event.stationObservations.find((obs) => obs.stationId === "RHN-58790002")?.peakStageCm, 398.5);
     assert.equal(resolveHistoricalMapAssociation(event).status, "blocked");
   });

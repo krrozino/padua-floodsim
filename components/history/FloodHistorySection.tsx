@@ -20,7 +20,7 @@ export function FloodHistorySection({ history, onGoToMap }: {
   const filtered = events
     .filter((event) =>
       (!year || event.start.slice(0, 4) === year) &&
-      (!station || event.stations.some(({ stationId }) => stationId === station)) &&
+      (!station || event.stations.some(({ stationId, hasVerifiedMeasurement }) => stationId === station && hasVerifiedMeasurement)) &&
       (!classification || event.classification === classification),
     )
     .sort((a, b) => sort === "oldest_first" ? a.start.localeCompare(b.start) : b.start.localeCompare(a.start));
@@ -53,10 +53,10 @@ export function FloodHistorySection({ history, onGoToMap }: {
               </select>
             </label>
             <label className="history-filter-field" htmlFor="history-filter-station">
-              Estação com registro no catálogo
+              Estação com medição verificada
               <select id="history-filter-station" value={station} onChange={(e) => setStation(e.target.value)}>
                 <option value="">Todas as estações</option>
-                {stations.filter(({ id }) => events.some((event) => event.stations.some(({ stationId }) => stationId === id)))
+                {stations.filter(({ id }) => events.some((event) => event.stations.some(({ stationId, hasVerifiedMeasurement }) => stationId === id && hasVerifiedMeasurement)))
                   .map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
               </select>
             </label>
@@ -76,6 +76,15 @@ export function FloodHistorySection({ history, onGoToMap }: {
             </label>
           </div>
           <output aria-live="polite">Exibindo {filtered.length} de {events.length} eventos catalogados.</output>
+          {(year || station || classification || sort !== "newest_first") && (
+            <button type="button" className="location-inline-btn" onClick={() => {
+              setYear("");
+              setStation("");
+              setClassification("");
+              setSort("newest_first");
+              setEventId("HIST-2026-02-25");
+            }}>Limpar filtros</button>
+          )}
         </section>
         {selected ? (
           <div className="history-master-detail">

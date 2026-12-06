@@ -4,6 +4,30 @@ import { HISTORICAL_FLOOD_EVENTS, PROVENANCE_ARTIFACTS } from "../../../lib/hist
 import { projectPublicHistory } from "../../../lib/history/projectPublicHistory.ts";
 import { formatPublicComparison, formatPublicEventSheet } from "../../../lib/history/publicHistoryDownload.ts";
 
+test("filtro público exige medição verificada e finita sem publicar o pico", () => {
+  const original = HISTORICAL_FLOOD_EVENTS.find(({ id }) => id === "HIST-2022-01-08")!;
+  const stationId = "INEA-213042120";
+  const station = original.stationObservations.find((observation) => observation.stationId === stationId)!;
+  for (const [peakStageCm, expected] of [[0, true], [null, false], [Infinity, false], [NaN, false]] as const) {
+    const [event] = projectPublicHistory([{
+      ...original,
+      stationObservations: [{ ...station, peakStageCm, availability: "verified_telemetry" }],
+    }]).events;
+    assert.deepEqual(event.stations, [{ stationId, status: "reviewed", hasVerifiedMeasurement: expected }]);
+  }
+});
+
+test("decreto 007/2020 exige referência verificada no endereço municipal exato", () => {
+  const id = "PROV-DECRETO-007-2020";
+  const original = HISTORICAL_FLOOD_EVENTS.find(({ id }) => id === "HIST-2020-01-25")!;
+  const artifact = PROVENANCE_ARTIFACTS.find((item) => item.id === id)!;
+  assert.equal(projectPublicHistory([original], [artifact]).events[0].references[0]?.url, artifact.url);
+  for (const blocked of [
+    { ...artifact, accessStatus: "blocked_direct_access" as const },
+    { ...artifact, url: artifact.url + "?copy=1" },
+  ]) assert.deepEqual(projectPublicHistory([original], [blocked]).events[0].references, []);
+});
+
 test("projeção e downloads omitem campos de acervo e referências fora da lista aprovada", () => {
   const original = HISTORICAL_FLOOD_EVENTS.find(({ id }) => id === "HIST-2023-01-08")!;
   const marker = "ARCHIVE_SENTINEL_TEST";

@@ -295,8 +295,8 @@
       "sizeBytes": null,
       "versionOrDate": "25/01/2020 (data do ato)",
       "informationClass": "official_reference",
-      "accessStatus": "blocked_direct_access",
-      "verificationNote": "Art. 1º, p. 1, segundo a revisão independente do Antigravity registrada na PR #62. Acesso direto bloqueado na Cloud (HTTP 403).",
+      "accessStatus": "verified_public",
+      "verificationNote": "Art. 1º, p. 1, segundo a revisão independente do Antigravity registrada na PR #62. Acesso direto bloqueado na Cloud (HTTP 403) na rodada anterior. Em 06/12/2026, a coordenação conferiu a identificação do decreto e a resposta direta HTTP 200 com tipo PDF no portal municipal, conforme parecer da issue #52 (comentário 7461121516).",
       "usageAndRedistribution": "Ato normativo público municipal, referenciado por link institucional."
     },
     {
