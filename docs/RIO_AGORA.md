@@ -50,6 +50,23 @@ New-Item -ItemType Directory -Force (Split-Path -Parent $env:FLOODSIM_ANA_SYNTHE
 
 No primeiro terminal execute `node scripts/run-ana-snapshot.ts --synthetic`. Sem abrir a aplicação, o atualizador começa a gravar a série sintética. Use `--once` para um único ciclo e combine com `--stale`, `--empty` ou `--failure` em caminhos separados para provar os demais estados. No segundo terminal execute `npm run build` e `npm run start -- --hostname 127.0.0.1`. Abra o painel Monitoramento ou consulte `http://127.0.0.1:3000/api/hydro/observations?provider=ana&station=58790002`. O rótulo de demonstração e a classificação sintética vêm do snapshot validado. Encerre os processos com Ctrl+C.
 
+### Aceite do piloto privado em Windows
+
+O ensaio usa o mesmo atualizador e o mesmo leitor do procedimento em dois terminais. O Playwright abre um servidor na porta 3176, somente em loopback, com escrita desabilitada e conexões de saída bloqueadas no processo Node. A configuração desliga INEA e remove as variáveis de credenciais ANA dos processos do ensaio. O arquivo fica em um diretório temporário exclusivo fora do Git, em `D:/programations/_tmp/floodsim`. O Chromium usa a instalação existente do Edge quando indicado pelo canal. A permissão de carregar o módulo nativo do Next vale para o ensaio local e não equivale a isolamento de rede do sistema operacional.
+
+```powershell
+& 'D:/programations/_operacoes/armazenamento/Usar-Programations.ps1' -Project floodsim
+$env:NEXT_TELEMETRY_DISABLED = '1'
+$env:PLAYWRIGHT_CHANNEL = 'msedge'
+npm run build -- --webpack
+npm run test:e2e -- --config playwright.private-pilot.config.ts
+$env:FLOODSIM_PRIVATE_PILOT_OFF = '1'
+npm run test:e2e -- --config playwright.private-pilot.config.ts
+Remove-Item Env:FLOODSIM_PRIVATE_PILOT_OFF
+```
+
+O primeiro ensaio verifica expiração, preservação da última cópia após falha do gravador, um único sucesso entre dois gravadores concorrentes e recuperação na interface pela consulta periódica ao servidor. A série cobre 96 posições de 15 min, com offset sintético explícito, zero válido e uma posição sem cota válida. O segundo inicia com o modo desligado e confirma HTTP 503 mesmo com um arquivo válido no caminho configurado. O Playwright encerra o leitor ao final e remove os snapshots de prova. Para reverter a execução manual, pare o gravador, remova a variável de modo e reinicie o leitor em loopback com INEA desligado.
+
 ## Condições para ativação de coleta real
 
 Antes de qualquer ativação, registrar em [Dados e fontes](DATA_SOURCES.md) os direitos de consumo automatizado, retenção e exibição e a cadência permitida. Confirmar o fuso de origem e a identidade da estação. Validar TLS e egresso no destino e a proteção do TEST, incluindo acesso ao snapshot, escopo das credenciais e registros sem valores privados. Escolher e autorizar um único atualizador com armazenamento durável acessível aos leitores e limites incluídos no destino. A trava e o arquivo usados nesta prova local não substituem essa decisão. Se o atualizador cair enquanto mantém a trava, o operador deve confirmar que ele parou antes de remover manualmente o arquivo de trava.
