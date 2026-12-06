@@ -13,17 +13,19 @@ const stationEndpoint = "/api/hydro/observations?provider=ana&station=58790002";
 const exec = promisify(execFile);
 
 test.skip(!pilot, "Requer a configuracao local playwright.private-pilot.config.ts");
+test.beforeEach(({}, testInfo) => {
+  test.skip(basename(testInfo.config.configFile ?? "") !== "playwright.private-pilot.config.ts");
+});
 
 test("Rio Agora reads a private file and polls independently of the synthetic writer", async ({ page, request }) => {
   test.skip(disabled, "Requires the synthetic reader");
   const path = resolve(process.env.FLOODSIM_ANA_SYNTHETIC_SNAPSHOT ?? "");
   expect(dirname(dirname(path)).toLowerCase()).toBe(resolve(root).toLowerCase());
 
+  expect((await request.get(stationEndpoint)).status()).toBe(503);
+  const expired = createAnaSyntheticSnapshot(new Date(Date.now() - ANA_WINDOW_MS));
+  await writeFile(path, JSON.stringify(expired), { flag: "wx" });
   try {
-    expect((await request.get(stationEndpoint)).status()).toBe(503);
-
-    const expired = createAnaSyntheticSnapshot(new Date(Date.now() - ANA_WINDOW_MS));
-    await writeFile(path, JSON.stringify(expired), { flag: "wx" });
     expect((await request.get(stationEndpoint)).status()).toBe(503);
 
     const stale = createAnaSyntheticSnapshot(new Date(Date.now() - 60 * 60_000));

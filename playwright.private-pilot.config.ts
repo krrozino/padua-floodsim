@@ -7,7 +7,12 @@ if (resolve(process.env.TEMP ?? "").toLowerCase() !== scratch.toLowerCase()) {
   throw new Error("Load Usar-Programations.ps1 -Project floodsim before running the private pilot.");
 }
 
-const directory = process.env.FLOODSIM_PRIVATE_PILOT_DIRECTORY ?? mkdtempSync(join(scratch, "rio-agora-private-"));
+// Playwright reloads the config inside each worker after assigning its index.
+// Only the controller creates a directory, regardless of its inherited environment.
+const directory = process.env.TEST_WORKER_INDEX === undefined
+  ? mkdtempSync(join(scratch, "rio-agora-private-"))
+  : process.env.FLOODSIM_PRIVATE_PILOT_DIRECTORY;
+if (!directory) throw new Error("Private pilot worker did not receive its run directory.");
 process.env.FLOODSIM_PRIVATE_PILOT_DIRECTORY = directory;
 process.env.FLOODSIM_PRIVATE_PILOT = "1";
 if (process.env.FLOODSIM_PRIVATE_PILOT_OFF === "1") delete process.env.FLOODSIM_ANA_MODE;
