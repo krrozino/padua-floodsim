@@ -2,7 +2,7 @@
 
 **Frente:** Pádua FloodSim — R02-E (`#52`, Backlog Mestre `#53`)  
 **Branch de origem:** `feat/research-r02-flood-history`  
-**Versão do catálogo:** `2026.11.28-r02e.4` ([`lib/history/catalog.ts`](../../lib/history/catalog.ts) · [`lib/history/data/historicalCatalog.json`](../../lib/history/data/historicalCatalog.json))
+**Versão do catálogo:** `2026.12.06-r02e.5` ([`lib/history/catalog.ts`](../../lib/history/catalog.ts) · [`lib/history/data/historicalCatalog.json`](../../lib/history/data/historicalCatalog.json))
 
 **Governança:** Programations Engineering Standard 2.0 — Research  
 **Classificações de dados presentes:** `observed`, `processed`, `official_reference` e `derived` (**zero `mock` público**)
@@ -23,6 +23,23 @@ O módulo **R02-E** transforma os metadados, manifestos hidrológicos e auditori
 A revisão de proveniência acrescenta ao inventário o Decreto Municipal nº 007/2020 e o Relatório Anual SAH-Pomba 2021 (`doc/22485`). As referências e suas limitações de acesso ficam registradas para futura citação e conferência acadêmica. [Inventário de fontes](../DATA_SOURCES.md#acervo-documental-e-normativo-de-enchentes-históricas-2026-11-26--r02-e--52)
 
 Nenhuma reaquisição histórica em massa foi executada e nenhum arquivo bruto não autorizado foi incluído no repositório Git.
+
+### Cobertura por estação e ficha do evento
+
+Em **Histórico**, selecione um evento e abra **Cobertura e qualidade por estação**. A tabela informa a régua, o acesso à série e a qualidade separadamente do preenchimento. Para Barra do Braúna e Cataguases, `candidate_events.json` fornece o numerador de leituras não nulas. O cálculo original usa a janela de 24 h antes do início até o encerramento do evento, com denominador `floor(duração / cadência nominal) + 1` (60 e 15 min, respectivamente). Uma leitura não nula pode estar sinalizada como travada. Os totais mensais e anuais aparecem sob **Contexto mensal ou anual**. Se essa for a única cobertura auditada, a tabela mantém a janela do evento sem percentual.
+
+**Baixar ficha de procedência (Markdown)** gera localmente metadados do evento, estações, réguas, janelas, cobertura, estados de qualidade e acesso e links públicos verificados. O arquivo não inclui cotas individuais, séries, documentos ou mídias. O replay de eventos reais permanece indisponível.
+
+Para reproduzir no Windows com as dependências existentes, configure o armazenamento em D: e rode:
+
+```powershell
+& 'D:/programations/_operacoes/armazenamento/Usar-Programations.ps1' -Project floodsim
+$env:NEXT_TELEMETRY_DISABLED = '1'
+$env:FLOODSIM_ENABLE_LIVE_INEA = 'false'
+$env:PLAYWRIGHT_CHANNEL = 'msedge'
+npm run build
+npm run test:e2e -- tests/flood-history.spec.ts tests/history-map-focus.spec.ts tests/ana-demo.spec.ts
+```
 
 ---
 

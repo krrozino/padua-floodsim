@@ -3,6 +3,7 @@ import {
   type CompatibleEventComparisonResult,
 } from "./analysis.ts";
 import {
+  getStationReferenceById,
   HISTORICAL_CATALOG_VERSION,
   PROVENANCE_ARTIFACTS,
 } from "./catalog.ts";
@@ -11,6 +12,18 @@ import type {
   ProvenanceArtifact,
   StationEventObservation,
 } from "./contract.ts";
+import { describeEventCoverage, OBSERVATION_STATUS_LABELS, SERIES_ACCESS_LABELS } from "./coverage.ts";
+
+export function downloadHistoryMarkdown(filename: string, content: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type: "text/markdown;charset=utf-8" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
 
 type ReportEvent = {
   readonly id: string;
@@ -42,7 +55,9 @@ function collectPublicCanonicalUrlsForEvent(
 
   const provenanceIds = [...stationProvenanceIds];
   for (const doc of event.documentaryEvidence) {
-    if (doc.provenanceId) provenanceIds.push(doc.provenanceId);
+    if (doc.provenanceId && doc.kind !== "external_photograph" && !doc.photoAttribution) {
+      provenanceIds.push(doc.provenanceId);
+    }
   }
 
   for (const id of provenanceIds) {
@@ -56,6 +71,48 @@ function collectPublicCanonicalUrlsForEvent(
   }
 
   return Array.from(urls);
+}
+
+export function formatEventProvenanceMarkdown(event: HistoricalFloodEvent): string {
+  const publicUrls = new Set(collectPublicCanonicalUrlsForEvent(
+    event,
+    event.stationObservations.flatMap((observation) => observation.provenanceIds),
+    PROVENANCE_ARTIFACTS,
+  ));
+  const references = PROVENANCE_ARTIFACTS
+    .filter((artifact) => publicUrls.delete(artifact.url))
+    .map((artifact) => `- ${artifact.title} (${artifact.versionOrDate}) — <${artifact.url}>`);
+
+  return [
+    `# Ficha de procedência — ${event.id}`,
+    "",
+    event.title,
+    "",
+    `- Catálogo: ${HISTORICAL_CATALOG_VERSION}`,
+    `- Período catalogado: ${event.startDateIso} a ${event.endDateIso}`,
+    ...(event.candidateEventId ? [`- Identificador no manifesto: ${event.candidateEventId}`] : []),
+    "",
+    "## Cobertura e qualidade por estação",
+    "",
+    ...event.stationObservations.flatMap((observation) => {
+      const station = getStationReferenceById(observation.stationId);
+      const { window, coverage } = describeEventCoverage(event, observation);
+      return [
+        `### ${observation.stationId}${station ? ` · ${station.shortName}` : ""}`,
+        `- Régua: ${observation.verticalReferenceLabel}`,
+        `- Continuidade vertical: ${observation.datumContinuityNote}`,
+        `- Janela: ${window}`,
+        `- Cobertura: ${coverage}`,
+        `- Qualidade documental: ${OBSERVATION_STATUS_LABELS[observation.availability]}`,
+        `- Acesso: ${SERIES_ACCESS_LABELS[observation.seriesAvailability]}`,
+        "",
+      ];
+    }),
+    "## Referências públicas verificadas",
+    "",
+    ...(references.length ? references : ["- Referência pública verificável indisponível."]),
+    "",
+  ].join("\n");
 }
 
 /**

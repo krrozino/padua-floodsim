@@ -16,6 +16,7 @@ import {
 } from "@/lib/history/normalize";
 import {
   buildCompatibleComparisonReport,
+  downloadHistoryMarkdown,
   formatCompatibleComparisonReportMarkdown,
 } from "@/lib/history/report";
 
@@ -74,17 +75,11 @@ export function EventComparisonPanel({
     }
     const report = buildCompatibleComparisonReport(comparison, eventA, eventB);
     if (!report) return;
-    const content = formatCompatibleComparisonReportMarkdown(report);
-    const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
     const eventIds = report.events.map((event) => event.id).join("-");
-    anchor.download = `comparacao-historica-${report.stationId}-${eventIds}.md`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(url);
+    downloadHistoryMarkdown(
+      `comparacao-historica-${report.stationId}-${eventIds}.md`,
+      formatCompatibleComparisonReportMarkdown(report),
+    );
   };
 
   return (

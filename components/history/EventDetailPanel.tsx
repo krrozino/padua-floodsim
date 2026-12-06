@@ -21,12 +21,13 @@ import type {
   StationEventObservation,
   StationThresholdDuration,
 } from "@/lib/history/contract";
+import { describeEventCoverage, OBSERVATION_STATUS_LABELS, SERIES_ACCESS_LABELS } from "@/lib/history/coverage";
+import { downloadHistoryMarkdown, formatEventProvenanceMarkdown } from "@/lib/history/report";
 import {
   prepareHistoricalHydrograph,
   type RawHydrographPoint,
 } from "@/lib/history/hydrograph";
 import {
-  formatCoveragePct,
   formatDurationHours,
   formatHistoricalDischarge,
   formatHistoricalRain,
@@ -298,18 +299,6 @@ function StationObservationCard({
         </div>
 
         <div>
-          <dt>Cobertura na janela do evento</dt>
-          <dd>
-            {formatCoveragePct(obs.coveragePct)}
-            {obs.periodAggregateNote && (
-              <small className="history-obs-subnote">
-                {obs.periodAggregateNote}
-              </small>
-            )}
-          </dd>
-        </div>
-
-        <div>
           <dt>Referência e continuidade vertical</dt>
           <dd>
             {obs.verticalReferenceLabel}
@@ -546,6 +535,62 @@ export function EventDetailPanel({
       )}
 
       {/* Station-separated hydrological records */}
+      <section className="history-detail-section" aria-labelledby="history-coverage-title">
+        <h4 id="history-coverage-title">Cobertura e qualidade por estação</h4>
+        <p className="history-section-caption">
+          A contagem de leituras não nulas mede preenchimento. O controle de qualidade
+          pode bloquear a série mesmo quando a cobertura é alta.
+        </p>
+        <div className="history-coverage-scroll" tabIndex={0} role="region" aria-labelledby="history-coverage-title">
+          <table className="history-coverage-table" aria-labelledby="history-coverage-title">
+            <thead>
+              <tr>
+                <th scope="col">Estação e régua</th>
+                <th scope="col">Janela e cobertura</th>
+                <th scope="col">Qualidade e lacunas</th>
+                <th scope="col">Acesso à série</th>
+              </tr>
+            </thead>
+            <tbody>
+              {event.stationObservations.map((obs) => {
+                const { window, coverage } = describeEventCoverage(event, obs);
+                const station = getStationReferenceById(obs.stationId);
+                return (
+                  <tr key={obs.stationId}>
+                    <th scope="row">
+                      {station?.shortName ?? obs.stationId}
+                      <small className="history-obs-subnote">{obs.stationId} · {obs.verticalReferenceLabel}</small>
+                    </th>
+                    <td>
+                      <strong>{coverage}</strong>
+                      <small className="history-obs-subnote">{window}</small>
+                      {obs.periodAggregateNote && (
+                        <details>
+                          <summary>Contexto mensal ou anual</summary>
+                          {obs.periodAggregateNote}
+                        </details>
+                      )}
+                    </td>
+                    <td>
+                      <strong>{OBSERVATION_STATUS_LABELS[obs.availability]}</strong>
+                      <small className="history-obs-subnote">{obs.qualitySummary}</small>
+                    </td>
+                    <td>{SERIES_ACCESS_LABELS[obs.seriesAvailability]}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <button
+          type="button"
+          className="location-inline-btn"
+          onClick={() => downloadHistoryMarkdown(`procedencia-${event.id}.md`, formatEventProvenanceMarkdown(event))}
+        >
+          Baixar ficha de procedência (Markdown)
+        </button>
+      </section>
+
       <section
         className="history-detail-section"
         aria-label="Registros por estação hidrológica"

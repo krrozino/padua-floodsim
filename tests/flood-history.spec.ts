@@ -1,4 +1,63 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures/offline-map";
+import { readFile } from "node:fs/promises";
+
+test("Histórico apresenta cobertura por estação e baixa a procedência do evento", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Histórico", exact: true }).click();
+  const detail = page.locator(".history-detail-panel");
+  const table = detail.getByRole("table", { name: "Cobertura e qualidade por estação" });
+  const inea = table.getByRole("row").filter({ hasText: "INEA-213042120" });
+
+  const selectEvent = (id: string) => page.locator(".history-event-card", { hasText: id }).click();
+  for (const [id, monthlyTotal] of [
+    ["HIST-2012-01-04", "2.976/2.976"],
+    ["HIST-2020-01-25", "19.111/35.136"],
+    ["HIST-2022-01-08", "2.975/2.976"],
+    ["HIST-2026-02-25", "2.688/2.688"],
+  ]) {
+    await selectEvent(id);
+    await expect(inea).toContainText("Cobertura do evento não quantificada");
+    const context = inea.locator("details");
+    await expect(context).not.toHaveAttribute("open");
+    await expect(inea.getByRole("cell").filter({ hasText: monthlyTotal }).locator(":scope > strong"))
+      .toHaveText("Cobertura do evento não quantificada");
+    await inea.getByText("Contexto mensal ou anual").click();
+    await expect(context).toHaveAttribute("open", "");
+    await expect(context).toContainText(monthlyTotal);
+    await inea.getByText("Contexto mensal ou anual").click();
+  }
+
+  await selectEvent("HIST-2023-01-21");
+  await expect(inea).toContainText("Telemetria verificada");
+  const ineaPeak = detail.locator(".history-obs-grid")
+    .filter({ hasText: "Escala local INEA 213042120" })
+    .getByText("Nível máximo observado", { exact: true })
+    .locator("xpath=following-sibling::dd[1]");
+  await expect(ineaPeak).toContainText("5,238 m");
+  await selectEvent("HIST-2023-01-08");
+  await expect(inea).toContainText("Lacuna crítica na fonte");
+  await expect(ineaPeak).toHaveText("Não disponível");
+  await expect(detail.getByText(/Tabela 5.*428 cm.*Mancha.*431 cm/)).toBeVisible();
+  const brauna = table.getByRole("row").filter({ hasText: "RHN-58788600" });
+  await expect(brauna).toContainText("370/395 leituras não nulas");
+  await expect(brauna).toContainText("24 h anteriores ao evento");
+  await expect(brauna).toContainText("Sinal travado");
+  await expect(detail).toContainText("Séries contínuas e replay interativo indisponíveis");
+  await expect(detail.getByLabel("Cursor temporal do hidrograma")).toHaveCount(0);
+
+  const downloading = page.waitForEvent("download");
+  await detail.getByRole("button", { name: "Baixar ficha de procedência (Markdown)" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("procedencia-HIST-2023-01-08.md");
+  const markdown = await readFile(await download.path(), "utf8");
+  expect(markdown).toContain("Lacuna crítica na fonte");
+  expect(markdown).toContain("relatorio_sa_padua.pdf");
+  expect(markdown).toContain("370/395 leituras não nulas");
+  expect(markdown).not.toMatch(/drive\.google|\.xlsx|\.jpe?g|\.png|428 cm|431 cm|5,238 m/i);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
 
 function sgbPayload(level: number) {
   const span = 0.02 + (level - 300) * 0.00004;
