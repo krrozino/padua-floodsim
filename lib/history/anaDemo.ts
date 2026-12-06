@@ -1,7 +1,7 @@
 import {
   prepareSyntheticAnaHydrograph,
   type RawHydrographPoint,
-} from "./hydrograph.ts";
+} from "./hydrographCore.ts";
 import { parseHistoricalUtcIso } from "./normalize.ts";
 
 export const MAX_ANA_DEMO_FILE_BYTES = 256 * 1024;

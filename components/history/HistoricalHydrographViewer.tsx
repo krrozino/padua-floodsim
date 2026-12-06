@@ -9,7 +9,7 @@ import {
   stepHydrographReplay,
   type PreparedHydrographResult,
   type ReplaySpeedMultiplier,
-} from "@/lib/history/hydrograph";
+} from "@/lib/history/hydrographCore";
 
 type ReadyHydrograph = Extract<PreparedHydrographResult, { status: "ready" }>;
 

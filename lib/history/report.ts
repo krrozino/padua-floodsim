@@ -14,17 +14,6 @@ import type {
 } from "./contract.ts";
 import { describeEventCoverage, OBSERVATION_STATUS_LABELS, SERIES_ACCESS_LABELS } from "./coverage.ts";
 
-export function downloadHistoryMarkdown(filename: string, content: string): void {
-  const url = URL.createObjectURL(new Blob([content], { type: "text/markdown;charset=utf-8" }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-}
-
 type ReportEvent = {
   readonly id: string;
   readonly title: string;
