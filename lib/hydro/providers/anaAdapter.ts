@@ -1,8 +1,14 @@
-import { ANA_MAX_BYTES, ANA_STATION_ID } from "../anaContract.ts";
+import { ANA_DISPLAY_ZONE, ANA_MAX_BYTES, ANA_STATION_ID } from "../anaContract.ts";
 
 const ANA_ENDPOINT = "https://www.ana.gov.br/hidrowebservice/EstacoesTelemetricas";
 const TIMEOUT_MS = 10_000;
 const TOKEN_REUSE_MS = 55 * 60_000;
+const saoPauloDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: ANA_DISPLAY_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 
 export function createAnaAdapter(options: {
   identifier: string;
@@ -53,10 +59,12 @@ export function createAnaAdapter(options: {
       }
       session = { token, expiresAt };
     }
+    const searchDate = saoPauloDate.format(new Date(now()));
     const query = new URLSearchParams({
-      CodigoDaEstacao: ANA_STATION_ID,
-      TipoFiltroData: "DATA_LEITURA",
-      RangeIntervaloDeBusca: "HORA_24",
+      "Código da Estação": ANA_STATION_ID,
+      "Tipo Filtro Data": "DATA_LEITURA",
+      "Data de Busca (yyyy-MM-dd)": searchDate,
+      "Range Intervalo de busca": "HORA_24",
     });
     return getJson(`${ANA_ENDPOINT}/HidroinfoanaSerieTelemetricaAdotada/v1?${query}`, {
       Authorization: `Bearer ${session.token}`,

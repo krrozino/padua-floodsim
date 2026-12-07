@@ -2,6 +2,7 @@ export const ANA_STATION_ID = "58790002";
 export const ANA_STATION_NAME = "Santo Antônio de Pádua II";
 export const ANA_SOURCE = "ANA HidroWebService";
 export const ANA_DISPLAY_ZONE = "America/Sao_Paulo";
+export const ANA_UNCONFIRMED_OFFSET = "unconfirmed";
 export const ANA_DEMO_MODE = "demo";
 export const ANA_POLL_MS = 5 * 60_000;
 export const ANA_WINDOW_MS = 24 * 60 * 60_000;
@@ -32,13 +33,20 @@ export interface AnaReading {
 }
 
 export function isAnaOffset(value: unknown): value is string {
-  return typeof value === "string" && /^(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/.test(value);
+  return value === ANA_UNCONFIRMED_OFFSET ||
+    (typeof value === "string" && /^(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/.test(value));
 }
 
 function isUtcInstant(value: unknown): value is string {
   return typeof value === "string" &&
     /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) &&
     Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+}
+
+function isSourceClockTimestamp(value: unknown): value is string {
+  return typeof value === "string" &&
+    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}$/.test(value) &&
+    isUtcInstant(`${value}Z`);
 }
 
 export function isAnaSnapshot(value: unknown): value is AnaSnapshot {
@@ -52,14 +60,25 @@ export function isAnaSnapshot(value: unknown): value is AnaSnapshot {
     !Array.isArray(snapshot.rows) || snapshot.rows.length > ANA_MAX_ROWS
   ) return false;
 
+  const unconfirmed = snapshot.sourceOffset === ANA_UNCONFIRMED_OFFSET;
   const retrievedAt = Date.parse(snapshot.retrievedAt);
   let previous = Infinity;
+  let previousClock = "";
   return snapshot.rows.every((row: unknown) => {
     if (!row || typeof row !== "object") return false;
     const { measuredAt, updatedAt, stageM } = row as Partial<AnaStage>;
+    if (stageM !== null && (typeof stageM !== "number" || !Number.isFinite(stageM))) return false;
+    if (unconfirmed) {
+      if (!isSourceClockTimestamp(measuredAt) ||
+          (updatedAt !== null && !isSourceClockTimestamp(updatedAt))) return false;
+      if (previousClock && measuredAt >= previousClock) return false;
+      previousClock = measuredAt;
+      return true;
+    }
     if (!isUtcInstant(measuredAt) ||
-        (updatedAt !== null && (!isUtcInstant(updatedAt) || Date.parse(updatedAt) > retrievedAt)) ||
-        (stageM !== null && (typeof stageM !== "number" || !Number.isFinite(stageM)))) return false;
+        (updatedAt !== null && (!isUtcInstant(updatedAt) || Date.parse(updatedAt) > retrievedAt))) {
+      return false;
+    }
     const timestamp = Date.parse(measuredAt);
     if (timestamp > retrievedAt || timestamp < retrievedAt - ANA_WINDOW_MS || timestamp >= previous) {
       return false;

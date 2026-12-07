@@ -1,21 +1,30 @@
 import {
   ANA_MAX_ROWS,
   ANA_STATION_ID,
+  ANA_UNCONFIRMED_OFFSET,
   ANA_WINDOW_MS,
   type AnaMode,
   type AnaSnapshot,
   type AnaStage,
 } from "./anaContract.ts";
 
-function anaInstant(value: unknown, offset: string): string {
+function parseCalendar(value: unknown): string {
   if (typeof value !== "string") throw new Error("ANA timestamp missing");
   const match = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d)(?:\.(\d{1,3}))?$/.exec(value);
   if (!match) throw new Error("ANA timestamp format invalid");
   const local = `${match[1]}T${match[2]}.${(match[3] ?? "").padEnd(3, "0")}`;
   const calendar = new Date(`${local}Z`);
+  if (!Number.isFinite(calendar.getTime()) || calendar.toISOString() !== `${local}Z`) {
+    throw new Error("ANA timestamp invalid");
+  }
+  return local;
+}
+
+function anaInstant(value: unknown, offset: string): string {
+  const local = parseCalendar(value);
+  if (offset === ANA_UNCONFIRMED_OFFSET) return local;
   const instant = new Date(`${local}${offset}`);
-  if (!Number.isFinite(instant.getTime()) || !Number.isFinite(calendar.getTime()) ||
-      calendar.toISOString() !== `${local}Z`) throw new Error("ANA timestamp invalid");
+  if (!Number.isFinite(instant.getTime())) throw new Error("ANA timestamp invalid");
   return instant.toISOString();
 }
 
@@ -31,18 +40,21 @@ export function normalizeAnaSeries(
     throw new Error("ANA series contract invalid");
   }
 
+  const unconfirmed = sourceOffset === ANA_UNCONFIRMED_OFFSET;
   const retrievedAtMs = retrievedAt.getTime();
   const byInstant = new Map<string, { stage: AnaStage; conflict: boolean }>();
   for (const row of envelope.items) {
     if (!row || row.codigoestacao !== ANA_STATION_ID) throw new Error("ANA station mismatch");
     const measuredAt = anaInstant(row.Data_Hora_Medicao, sourceOffset);
-    const measurement = Date.parse(measuredAt);
-    if (measurement > retrievedAtMs) throw new Error("ANA measurement in future");
     const updatedAt = row.Data_Atualizacao == null ? null : anaInstant(row.Data_Atualizacao, sourceOffset);
-    if (updatedAt !== null && Date.parse(updatedAt) > retrievedAtMs) {
-      throw new Error("ANA revision in future");
+    if (!unconfirmed) {
+      const measurement = Date.parse(measuredAt);
+      if (measurement > retrievedAtMs) throw new Error("ANA measurement in future");
+      if (updatedAt !== null && Date.parse(updatedAt) > retrievedAtMs) {
+        throw new Error("ANA revision in future");
+      }
+      if (measurement < retrievedAtMs - ANA_WINDOW_MS) continue;
     }
-    if (measurement < retrievedAtMs - ANA_WINDOW_MS) continue;
     const cota = row.Cota_Adotada;
     const stageM = row.Cota_Adotada_Status === "0" && typeof cota === "string" &&
       /^-?\d+(?:\.\d+)?$/.test(cota) && Number.isFinite(Number(cota)) ? Number(cota) / 100 : null;

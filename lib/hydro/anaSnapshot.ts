@@ -5,6 +5,7 @@ import {
   ANA_MAX_BYTES,
   ANA_POLL_MS,
   ANA_STALE_MS,
+  ANA_UNCONFIRMED_OFFSET,
   ANA_WINDOW_MS,
   isAnaSnapshot,
   type AnaMode,
@@ -56,6 +57,12 @@ export async function readAnaSnapshot(
     return { classification, status: "unavailable", snapshot: null };
   }
   const latest = snapshot.rows.find((row) => row.stageM !== null);
+  if (snapshot.sourceOffset === ANA_UNCONFIRMED_OFFSET) {
+    const status = !latest ? "unavailable"
+      : consultationAge >= 2 * ANA_POLL_MS ? "stale"
+      : "fresh";
+    return { classification, status, snapshot };
+  }
   const age = latest ? timestamp - Date.parse(latest.measuredAt) : Infinity;
   const status = age >= ANA_WINDOW_MS ? "unavailable"
     : age >= ANA_STALE_MS || consultationAge >= 2 * ANA_POLL_MS ? "stale"

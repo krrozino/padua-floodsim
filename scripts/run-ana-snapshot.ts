@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { ANA_POLL_MS, isAnaOffset, type AnaSnapshot } from "../lib/hydro/anaContract.ts";
+import { ANA_POLL_MS, ANA_UNCONFIRMED_OFFSET, isAnaOffset, type AnaSnapshot } from "../lib/hydro/anaContract.ts";
 import { normalizeAnaSeries } from "../lib/hydro/anaSeries.ts";
 import { anaSnapshotLocation, createAnaUpdater } from "../lib/hydro/anaSnapshot.ts";
 import { createAnaSyntheticSnapshot } from "../lib/hydro/anaSynthetic.ts";
@@ -24,7 +24,7 @@ if (synthetic) {
     });
   };
 } else {
-  const offset = process.env.FLOODSIM_ANA_SOURCE_OFFSET;
+  const offset = process.env.FLOODSIM_ANA_SOURCE_OFFSET || ANA_UNCONFIRMED_OFFSET;
   const identifier = process.env.FLOODSIM_ANA_IDENTIFIER;
   const password = process.env.FLOODSIM_ANA_PASSWORD;
   if (!isAnaOffset(offset) || !identifier || !password || process.env.FLOODSIM_ENABLE_ANA_UPDATER !== "true") {

@@ -196,9 +196,10 @@ test("ANA adapter reuses authentication, bounds query and aborts on its deadline
     reads++;
     assert.equal(headers.get("Authorization"), "Bearer synthetic-token");
     assert.equal(headers.has("Senha"), false);
-    assert.equal(target.searchParams.get("CodigoDaEstacao"), "58790002");
-    assert.equal(target.searchParams.get("TipoFiltroData"), "DATA_LEITURA");
-    assert.equal(target.searchParams.get("RangeIntervaloDeBusca"), "HORA_24");
+    assert.equal(target.searchParams.get("Código da Estação"), "58790002");
+    assert.equal(target.searchParams.get("Tipo Filtro Data"), "DATA_LEITURA");
+    assert.equal(target.searchParams.get("Data de Busca (yyyy-MM-dd)"), "2026-06-01");
+    assert.equal(target.searchParams.get("Range Intervalo de busca"), "HORA_24");
     return Response.json(series([]));
   };
   const adapter = createAnaAdapter({
@@ -209,7 +210,7 @@ test("ANA adapter reuses authentication, bounds query and aborts on its deadline
   tick += ANA_POLL_MS;
   await adapter();
   assert.deepEqual([authRequests, reads], [1, 2]);
-  tick += 60 * 60_000;
+  tick = Date.parse("2026-06-02T01:30:00.000Z"); // 22:30 in America/Sao_Paulo (still 2026-06-01)
   await adapter();
   assert.deepEqual([authRequests, reads], [2, 3]);
 
@@ -230,4 +231,34 @@ test("ANA adapter reuses authentication, bounds query and aborts on its deadline
   const keepAlive = setTimeout(() => undefined, 11_000);
   try { await assert.rejects(aborting(), { name: "TimeoutError" }); }
   finally { clearTimeout(keepAlive); }
+});
+
+test("unconfirmed ANA source offset preserves source clock, separates UTC consultation, and keeps delayed readings", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ana-unconfirmed-"));
+  t.after(async () => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "observed.json");
+  const location = { path, classification: "observed" as const };
+  const payload = series([
+    reading("00", "125.5", "12:04:00.0"),
+    reading("15", "0", "12:18:00.0"),
+  ]);
+  const snapshot = normalizeAnaSeries(payload, new Date(BASE_TIME), "unconfirmed", "observed");
+  assert.equal(snapshot.sourceOffset, "unconfirmed");
+  assert.equal(snapshot.retrievedAt, "2026-06-01T15:06:00.000Z");
+  assert.equal(snapshot.rows[0].measuredAt, "2026-06-01T12:15:00.000");
+  assert.equal(snapshot.rows[0].stageM, 0);
+  assert.ok(isAnaSnapshot(snapshot));
+  assert.equal(isAnaSnapshot({
+    ...snapshot,
+    rows: [{ ...snapshot.rows[0], measuredAt: "2026-06-01T12:15:00.000Z" }],
+  }), false);
+
+  await writeFile(path, JSON.stringify(snapshot));
+  const fresh = await readAnaSnapshot(location, () => BASE_TIME + ANA_POLL_MS);
+  assert.equal(fresh.status, "fresh");
+  assert.equal(fresh.snapshot?.rows.length, 2);
+
+  const stale = await readAnaSnapshot(location, () => BASE_TIME + 2 * ANA_POLL_MS);
+  assert.equal(stale.status, "stale");
+  assert.equal(stale.snapshot?.rows[0].stageM, 0);
 });

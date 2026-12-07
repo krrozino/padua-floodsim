@@ -7,6 +7,7 @@ import {
   ANA_SOURCE,
   ANA_STATION_ID,
   ANA_STATION_NAME,
+  ANA_UNCONFIRMED_OFFSET,
   isAnaReading,
   type AnaReading,
 } from "@/lib/hydro/anaContract";
@@ -15,10 +16,32 @@ const day = new Intl.DateTimeFormat("pt-BR", { timeZone: ANA_DISPLAY_ZONE, dateS
 const hour = new Intl.DateTimeFormat("pt-BR", {
   timeZone: ANA_DISPLAY_ZONE, timeStyle: "short", hourCycle: "h23",
 });
+const utcDay = new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC", dateStyle: "short" });
+const utcHour = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "UTC", timeStyle: "short", hourCycle: "h23",
+});
 const level = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
-function ReadingTime({ value }: { value: string | undefined }) {
-  return value ? <time dateTime={value}>{day.format(new Date(value))} às {hour.format(new Date(value))}</time> : "—";
+function UtcTime({ value }: { value: string | undefined }) {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  return <time dateTime={value}>{utcDay.format(parsed)} às {utcHour.format(parsed)} UTC</time>;
+}
+
+function formatSourceClock(value: string): { dateLabel: string; hourLabel: string } {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
+  if (!match) return { dateLabel: value, hourLabel: value };
+  return { dateLabel: `${match[3]}/${match[2]}/${match[1]}`, hourLabel: `${match[4]}:${match[5]}` };
+}
+
+function ReadingTime({ value, unconfirmed }: { value: string | undefined; unconfirmed: boolean }) {
+  if (!value) return "—";
+  if (unconfirmed) {
+    const { dateLabel, hourLabel } = formatSourceClock(value);
+    return <time dateTime={value}>{dateLabel} às {hourLabel} (fonte)</time>;
+  }
+  const parsed = new Date(value);
+  return <time dateTime={value}>{day.format(parsed)} às {hour.format(parsed)}</time>;
 }
 
 export function AnaRiverCard({
@@ -73,6 +96,7 @@ export function AnaRiverCard({
   const snapshot = reading?.snapshot;
   const latest = snapshot?.rows.find((row) => row.stageM !== null);
   const synthetic = reading?.classification === "synthetic";
+  const unconfirmedClock = snapshot?.sourceOffset === ANA_UNCONFIRMED_OFFSET;
 
   return (
     <article ref={cardRef} id={id} tabIndex={-1} className="card realtime"
@@ -92,7 +116,8 @@ export function AnaRiverCard({
 
       <h2 className="hydro-station-title">{ANA_STATION_NAME}</h2>
       <p className="hydro-station-meta">
-        {synthetic ? `Formato ${ANA_SOURCE}` : ANA_SOURCE} · Estação {ANA_STATION_ID} · Horário de Brasília ({ANA_DISPLAY_ZONE})
+        {synthetic ? `Formato ${ANA_SOURCE}` : ANA_SOURCE} · Estação {ANA_STATION_ID} ·{" "}
+        {unconfirmedClock ? "Relógio da fonte (fuso não confirmado)" : `Horário de Brasília (${ANA_DISPLAY_ZONE})`}
       </p>
       <div className="river-grid">
         <div>
@@ -101,11 +126,11 @@ export function AnaRiverCard({
         </div>
         <div>
           <span>Horário da medição</span>
-          <strong><ReadingTime value={latest?.measuredAt} /></strong>
+          <strong><ReadingTime value={latest?.measuredAt} unconfirmed={unconfirmedClock} /></strong>
         </div>
         <div>
-          <span>{synthetic ? "Horário da geração" : "Última consulta à fonte"}</span>
-          <strong><ReadingTime value={snapshot?.retrievedAt} /></strong>
+          <span>{synthetic ? "Horário da geração" : "Última consulta à fonte (UTC)"}</span>
+          <strong><UtcTime value={snapshot?.retrievedAt} /></strong>
         </div>
       </div>
       {status === "stale" && <p className="hydro-condition-alert stale">A medição ou a consulta está atrasada.</p>}
@@ -117,6 +142,14 @@ export function AnaRiverCard({
             <thead><tr><th scope="col">Data</th><th scope="col">Hora</th><th scope="col">Nível (m)</th></tr></thead>
             <tbody>
               {snapshot.rows.map(({ measuredAt, stageM }) => {
+                if (unconfirmedClock) {
+                  const { dateLabel, hourLabel } = formatSourceClock(measuredAt);
+                  return <tr key={measuredAt}>
+                    <td>{dateLabel}</td>
+                    <td><time dateTime={measuredAt}>{hourLabel}</time></td>
+                    <td>{stageM === null ? "Sem cota válida" : level.format(stageM)}</td>
+                  </tr>;
+                }
                 const date = new Date(measuredAt);
                 return <tr key={measuredAt}>
                   <td>{day.format(date)}</td>
