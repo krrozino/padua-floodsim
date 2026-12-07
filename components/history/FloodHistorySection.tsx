@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { AnaDemoPanel } from "@/components/history/AnaDemoPanel";
+import { PrivatePonteHistory } from "@/components/history/PrivatePonteHistory";
 import { ControlPointsCatalogCard } from "@/components/history/ControlPointsCatalogCard";
 import { EventComparisonPanel } from "@/components/history/EventComparisonPanel";
 import {
@@ -430,6 +431,7 @@ export function FloodHistorySection({
         {/* Station-scoped Event Comparison */}
         <EventComparisonPanel events={HISTORICAL_FLOOD_EVENTS} />
         <AnaDemoPanel />
+        <PrivatePonteHistory />
 
         {/* Scientific Validation Control Points */}
         <ControlPointsCatalogCard
