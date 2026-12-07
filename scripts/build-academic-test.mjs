@@ -37,15 +37,25 @@ const entries = [
 const files = [...shared.map(path => [path, path]), ...entries.map(path => ["academic-test/" + path, path])];
 mkdirSync(output);
 const manifest = files.map(([source, path]) => {
-  const bytes = readFileSync(join(root, source));
+  const input = readFileSync(join(root, source));
+  const bytes = source === "package.json" ? academicPackage(input) : input;
   const target = join(output, path);
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, bytes, { flag: "wx" });
-  return { source, path, sha256: createHash("sha256").update(bytes).digest("hex") };
+  return {
+    source, path, sha256: createHash("sha256").update(bytes).digest("hex"),
+    ...(source === "package.json" ? { generated: "academic-package-scripts" } : {}),
+  };
 });
 const manifestPath = "academic-inputs.json";
 writeFileSync(join(output, manifestPath), JSON.stringify(manifest, null, 2) + "\n", { flag: "wx" });
 const timestamp = new Date("2000-01-01T00:00:00Z");
 for (const path of [...manifest.map(({ path }) => path), manifestPath]) {
   utimesSync(join(output, path), timestamp, timestamp);
+}
+
+function academicPackage(input) {
+  const pkg = JSON.parse(input);
+  pkg.scripts = { build: "next build --webpack", start: "next start" };
+  return Buffer.from(JSON.stringify(pkg, null, 2) + "\n");
 }

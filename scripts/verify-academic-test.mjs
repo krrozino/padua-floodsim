@@ -29,6 +29,11 @@ const inputs = readFileSync(join(root, "academic-inputs.json"), "utf8");
 assert.doesNotMatch(inputs, forbidden);
 const manifest = JSON.parse(inputs);
 assert.deepEqual(manifest.filter(({ path }) => path.startsWith("tests/")).map(({ path }) => path), [seed]);
+const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
+assert.deepEqual(pkg.scripts, { build: "next build --webpack", start: "next start" });
+assert.deepEqual(pkg.dependencies, lock.packages[""].dependencies);
+assert.deepEqual(pkg.devDependencies, lock.packages[""].devDependencies);
 for (const { path, sha256 } of manifest) {
   const target = resolve(root, path);
   assert.ok(isWithin(root, target) && !lstatSync(target).isSymbolicLink(), path);
