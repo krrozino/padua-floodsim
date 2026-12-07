@@ -72,8 +72,13 @@ export async function readAnaRuntimeCache(options?: {
     return { classification: "observed", status: "unavailable", snapshot: null };
   }
   const namespace = buildAnaRuntimeCacheNamespace(env);
-  const cache = resolveCache(namespace, options?.cache);
-  const snapshot = await loadCachedSnapshot(cache, anaRuntimeCacheKey(classification));
+  let snapshot: AnaSnapshot | null;
+  try {
+    const cache = resolveCache(namespace, options?.cache);
+    snapshot = await loadCachedSnapshot(cache, anaRuntimeCacheKey(classification));
+  } catch {
+    snapshot = null;
+  }
   return evaluateAnaSnapshotReading(
     snapshot,
     classification,

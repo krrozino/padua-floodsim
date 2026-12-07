@@ -122,7 +122,7 @@ test("runtime cache namespace segregates project, environment and candidate", ()
   assert.equal(anaRuntimeCacheClassification({ FLOODSIM_ANA_MODE: "observed", FLOODSIM_ANA_RUNTIME_CACHE: "true" }), "observed");
 });
 
-test("private schedule handler rejects unauthenticated or invalid CloudEvent requests and production", async () => {
+test("schedule handler rejects missing or invalid CloudEvents and production", async () => {
   let tick = BASE_TIME;
   const cache = new FakeRuntimeCache(() => tick);
   const env = {
@@ -132,10 +132,10 @@ test("private schedule handler rejects unauthenticated or invalid CloudEvent req
   };
   const handler = createAnaSchedulePostHandler({ env, cache, now: () => tick });
 
-  const unauthenticated = await handler(
+  const missingEvent = await handler(
     new Request("https://preview.example.vercel.app/api/internal/ana-collect", { method: "POST" }),
   );
-  assert.equal(unauthenticated.status, 400);
+  assert.equal(missingEvent.status, 400);
 
   const wrongType = await handler(makeScheduleRequest({ "ce-type": "com.example.other" }));
   assert.equal(wrongType.status, 400);
@@ -157,6 +157,30 @@ test("private schedule handler rejects unauthenticated or invalid CloudEvent req
 
   const wrongNameHandler = createAnaSchedulePostHandler({ env, cache, now: () => tick });
   await assert.rejects(wrongNameHandler(makeScheduleRequest({ "ce-vssschedulename": "other-job" })), /Unexpected schedule name/);
+});
+
+test("runtime cache failure returns an unavailable reading and prevents collection", async () => {
+  const now = () => BASE_TIME;
+  const cache = new FakeRuntimeCache(now);
+  cache.get = async () => { throw new Error("Runtime cache unavailable"); };
+  const env = {
+    VERCEL_ENV: "preview",
+    FLOODSIM_ANA_MODE: "observed",
+    FLOODSIM_ANA_RUNTIME_CACHE: "true",
+  };
+
+  assert.deepEqual(await readAnaRuntimeCache({ env, cache, now }), {
+    classification: "observed",
+    status: "unavailable",
+    snapshot: null,
+  });
+
+  const collect = test.mock.fn(async () => {
+    return normalizeAnaSeries(anaPayload("00", "125"), new Date(BASE_TIME), ANA_UNCONFIRMED_OFFSET, "observed");
+  });
+  await assert.rejects(refreshAnaRuntimeCache({ classification: "observed", collect, env, cache, now }),
+    /Runtime cache unavailable/);
+  assert.equal(collect.mock.callCount(), 0);
 });
 
 test("schedule collector writes 24h TTL, respects Vercel jitter stale window, and preserves last valid copy on failure", async () => {

@@ -20,7 +20,7 @@
       "schedule": "*/15 * * * *",
       "timezone": "UTC",
       "jitter": 15,
-      "function": "app/api/internal/ana-collect/route.ts"
+      "function": "api/internal/ana-collect"
     }
   }
 }
