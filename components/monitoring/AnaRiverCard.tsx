@@ -47,9 +47,11 @@ function ReadingTime({ value, unconfirmed }: { value: string | undefined; unconf
 export function AnaRiverCard({
   cardRef,
   id = "realtime-card",
+  showMapContext = true,
 }: {
   cardRef?: RefObject<HTMLElement | null>;
   id?: string;
+  showMapContext?: boolean;
 }) {
   const [reading, setReading] = useState<AnaReading | null>(null);
   const [connectionLost, setConnectionLost] = useState(false);
@@ -166,7 +168,8 @@ export function AnaRiverCard({
       <small>
         {synthetic ? "Horários de medição simulados. " : ""}
         {unconfirmedClock && "Com o fuso da fonte ainda em confirmação, a idade da medição é desconhecida. "}
-        O painel consulta a série a cada 5 minutos. O mapa SGB mantém sua seleção independente.
+        O painel consulta a série a cada 5 minutos.
+        {showMapContext && " O mapa SGB mantém sua seleção independente."}
       </small>
     </article>
   );

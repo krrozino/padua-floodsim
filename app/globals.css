@@ -3125,6 +3125,30 @@ a {
   color: #991b1b;
 }
 
+.history-coverage-scroll {
+  overflow-x: auto;
+  margin: 8px 0 12px;
+}
+
+.history-coverage-table {
+  width: 100%;
+  min-width: 42rem;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.history-coverage-table th,
+.history-coverage-table td {
+  padding: 8px;
+  border-bottom: 1px solid currentColor;
+  text-align: left;
+  vertical-align: top;
+}
+
+.history-coverage-table details {
+  margin-top: 6px;
+}
+
 .history-obs-grid {
   margin: 0;
   display: grid;

@@ -1,7 +1,7 @@
 import {
   prepareSyntheticAnaHydrograph,
   type RawHydrographPoint,
-} from "./hydrograph.ts";
+} from "./hydrographCore.ts";
 import { parseHistoricalUtcIso } from "./normalize.ts";
 import { isAnaSnapshot } from "../hydro/anaContract.ts";
 

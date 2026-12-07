@@ -6,7 +6,7 @@ import {
   MAX_ANA_DEMO_FILE_BYTES,
   readAnaDemoHydrograph,
 } from "@/lib/history/anaDemo";
-import type { PreparedHydrographResult } from "@/lib/history/hydrograph";
+import type { PreparedHydrographResult } from "@/lib/history/hydrographCore";
 
 type DemoState =
   | { status: "empty" }
