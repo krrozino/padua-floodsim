@@ -13,6 +13,8 @@ function checkAvailabilityGate(
       reasonCode: "blocked_local_data",
       message:
         "BLOCKED_LOCAL_DATA: os arquivos processados de séries contínuas estão armazenados fora do repositório Git e não estão montados neste ambiente cloud.",
+      conflicts: [],
+      unresolvedConflictCount: 0,
     };
   }
   if (availability === "blocked_authorization") {
@@ -21,6 +23,8 @@ function checkAvailabilityGate(
       reasonCode: "blocked_authorization",
       message:
         "Redistribuição pública da série contínua bloqueada até confirmação formal das condições institucionais de uso (#6, #37, #46).",
+      conflicts: [],
+      unresolvedConflictCount: 0,
     };
   }
   if (availability === "unavailable_source_gap") {
@@ -29,6 +33,8 @@ function checkAvailabilityGate(
       reasonCode: "unavailable_source_gap",
       message:
         "Série temporal indisponível na fonte original para este evento (lacuna crítica de memória ou travamento de sensor).",
+      conflicts: [],
+      unresolvedConflictCount: 0,
     };
   }
   return null;
@@ -52,6 +58,8 @@ export function prepareHistoricalHydrograph(input: {
       status: "unavailable",
       reasonCode: "invalid_timestamps_or_station",
       message: "Estação sem cadência nominal configurada para hidrograma.",
+      conflicts: [],
+      unresolvedConflictCount: 0,
     };
   }
 

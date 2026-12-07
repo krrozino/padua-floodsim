@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { HISTORICAL_FLOOD_EVENTS, PROVENANCE_ARTIFACTS } from "../../../lib/history/catalog.ts";
 import { projectPublicHistory } from "../../../lib/history/projectPublicHistory.ts";
-import { formatPublicComparison, formatPublicEventSheet } from "../../../lib/history/publicHistoryDownload.ts";
+import {
+  formatPublicComparison,
+  formatPublicEventMetadataJson,
+  formatPublicEventSheet,
+} from "../../../lib/history/publicHistoryDownload.ts";
 
 test("filtro público exige medição verificada e finita sem publicar o pico", () => {
   const original = HISTORICAL_FLOOD_EVENTS.find(({ id }) => id === "HIST-2022-01-08")!;
@@ -64,4 +68,10 @@ test("projeção e downloads omitem campos de acervo e referências fora da list
   assert.match(sheet, /lacuna na cheia de 08\/01\/2023/);
   assert.doesNotMatch(report, /lacuna na cheia|INEA 213042120/);
   assert.equal(report, formatPublicComparison(comparison, event, station));
+
+  const metadataJson = formatPublicEventMetadataJson(event, history.stations);
+  assert.doesNotMatch(metadataJson, /ARCHIVE_SENTINEL|99\.1234|candidateEventId|drive\.google|\.xlsx/);
+  const parsedMeta = JSON.parse(metadataJson);
+  assert.equal(parsedMeta.provenance.crosswalkValidated, false);
+  assert.ok(Array.isArray(parsedMeta.limitations) && parsedMeta.limitations.length >= 2);
 });

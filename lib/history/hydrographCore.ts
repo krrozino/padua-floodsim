@@ -21,6 +21,18 @@ export type ValidatedHydrographPoint = {
   readonly qualityFlag: "valid" | "adjusted" | "suspect";
 };
 
+export type TimestampConflictCandidate = {
+  readonly stageCm: number | null;
+  readonly rainMm: number | null;
+  readonly qualityFlag: "valid" | "adjusted" | "suspect" | "missing";
+};
+
+export type TimestampConflict = {
+  readonly epochMs: number;
+  readonly timestampUtc: string;
+  readonly candidates: readonly TimestampConflictCandidate[];
+};
+
 export type HydrographGap = {
   readonly afterPointIndex: number;
   readonly startUtc: string;
@@ -44,6 +56,8 @@ export type PreparedHydrographResult =
       readonly points: readonly ValidatedHydrographPoint[];
       readonly segments: readonly HydrographContiguousSegment[];
       readonly gaps: readonly HydrographGap[];
+      readonly conflicts: readonly TimestampConflict[];
+      readonly unresolvedConflictCount: number;
       readonly minPoint: ValidatedHydrographPoint;
       readonly maxPoint: ValidatedHydrographPoint;
       readonly totalRainMm: number | null;
@@ -61,6 +75,8 @@ export type PreparedHydrographResult =
         | "insufficient_points_no_fabrication"
         | "invalid_timestamps_or_station";
       readonly message: string;
+      readonly conflicts: readonly TimestampConflict[];
+      readonly unresolvedConflictCount: number;
     };
 
 export type ReplaySpeedMultiplier = 1 | 2 | 4 | 8;
@@ -76,6 +92,7 @@ export type HydrographReplayState = {
   readonly activePoint: ValidatedHydrographPoint | null;
   readonly isInsideGap: boolean;
   readonly activeGap: HydrographGap | null;
+  readonly activeConflict: TimestampConflict | null;
   readonly atEnd: boolean;
 };
 
@@ -93,57 +110,127 @@ function isOmittableStagePoint(item: RawHydrographPoint): boolean {
   return !Number.isFinite(item.stageCm) || item.stageCm < 0;
 }
 
-function parseValidPoints(
+function compareNullableNumbers(a: number | null, b: number | null): number {
+  if (a === b) return 0;
+  if (a === null) return -1;
+  if (b === null) return 1;
+  return a - b;
+}
+
+function compareConflictCandidates(
+  a: TimestampConflictCandidate,
+  b: TimestampConflictCandidate,
+): number {
+  return (
+    compareNullableNumbers(a.stageCm, b.stageCm) ||
+    compareNullableNumbers(a.rainMm, b.rainMm) ||
+    a.qualityFlag.localeCompare(b.qualityFlag)
+  );
+}
+
+function deduplicateAndSortCandidates(
+  candidates: readonly TimestampConflictCandidate[],
+): TimestampConflictCandidate[] {
+  const sorted = [...candidates].sort(compareConflictCandidates);
+  const unique: TimestampConflictCandidate[] = [];
+  for (const item of sorted) {
+    const prev = unique.at(-1);
+    if (prev && compareConflictCandidates(prev, item) === 0) continue;
+    unique.push(item);
+  }
+  return unique;
+}
+
+function parseValidPointsAndConflicts(
   rawPoints: readonly RawHydrographPoint[],
-): readonly ValidatedHydrographPoint[] | null {
-  const parsed: Omit<ValidatedHydrographPoint, "index" | "followsMissingSample">[] = [];
-  const missingEpochs: number[] = [];
+): {
+  readonly validPoints: readonly ValidatedHydrographPoint[];
+  readonly conflicts: readonly TimestampConflict[];
+} | null {
+  const groupedByEpoch = new Map<number, TimestampConflictCandidate[]>();
 
   for (const item of rawPoints) {
     const ms = parseHistoricalUtcIso(item.timestampUtc);
     if (ms === null) return null;
-    if (isOmittableStagePoint(item)) {
-      missingEpochs.push(ms);
+
+    const omittable = isOmittableStagePoint(item);
+    const candidate: TimestampConflictCandidate = {
+      stageCm: omittable ? null : Math.round((item.stageCm as number) * 100) / 100,
+      rainMm: sanitizeRainValue(item.rainMm),
+      qualityFlag: omittable
+        ? "missing"
+        : item.qualityFlag === "adjusted" || item.qualityFlag === "suspect"
+          ? item.qualityFlag
+          : "valid",
+    };
+
+    const bucket = groupedByEpoch.get(ms);
+    if (bucket) {
+      bucket.push(candidate);
+    } else {
+      groupedByEpoch.set(ms, [candidate]);
+    }
+  }
+
+  const sortedEpochs = [...groupedByEpoch.keys()].sort((a, b) => a - b);
+  const parsed: Omit<ValidatedHydrographPoint, "index" | "followsMissingSample">[] = [];
+  const missingOrConflictEpochs: number[] = [];
+  const conflicts: TimestampConflict[] = [];
+
+  for (const ms of sortedEpochs) {
+    const candidates = groupedByEpoch.get(ms)!;
+    const first = candidates[0];
+    const allAgree = candidates.every(
+      (c) =>
+        c.stageCm === first.stageCm &&
+        c.rainMm === first.rainMm &&
+        c.qualityFlag === first.qualityFlag,
+    );
+    const timestampUtc = new Date(ms).toISOString().replace(".000Z", "Z");
+
+    if (!allAgree) {
+      conflicts.push({
+        epochMs: ms,
+        timestampUtc,
+        candidates: deduplicateAndSortCandidates(candidates),
+      });
+      missingOrConflictEpochs.push(ms);
+      continue;
+    }
+
+    if (first.stageCm === null || first.qualityFlag === "missing") {
+      missingOrConflictEpochs.push(ms);
       continue;
     }
 
     parsed.push({
-      timestampUtc: new Date(ms).toISOString().replace(".000Z", "Z"),
+      timestampUtc,
       epochMs: ms,
-      stageCm: Math.round((item.stageCm as number) * 100) / 100,
-      rainMm: sanitizeRainValue(item.rainMm),
-      qualityFlag:
-        item.qualityFlag === "adjusted" || item.qualityFlag === "suspect"
-          ? item.qualityFlag
-          : "valid",
+      stageCm: first.stageCm,
+      rainMm: first.rainMm,
+      qualityFlag: first.qualityFlag,
     });
   }
 
-  parsed.sort((a, b) => a.epochMs - b.epochMs);
-
-  const deduped: typeof parsed = [];
-  for (const pt of parsed) {
-    const lastIdx = deduped.length - 1;
-    if (lastIdx >= 0 && deduped[lastIdx].epochMs === pt.epochMs) {
-      deduped[lastIdx] = pt;
-    } else {
-      deduped.push(pt);
-    }
-  }
-
-  missingEpochs.sort((a, b) => a - b);
   let nextMissing = 0;
-  return deduped.map((pt, index) => {
-    const previousEpoch = deduped[index - 1]?.epochMs ?? pt.epochMs;
-    while (nextMissing < missingEpochs.length && missingEpochs[nextMissing] <= previousEpoch) {
+  const validPoints = parsed.map((pt, index) => {
+    const previousEpoch = parsed[index - 1]?.epochMs ?? pt.epochMs;
+    while (
+      nextMissing < missingOrConflictEpochs.length &&
+      missingOrConflictEpochs[nextMissing] <= previousEpoch
+    ) {
       nextMissing += 1;
     }
     return {
       ...pt,
       index,
-      followsMissingSample: nextMissing < missingEpochs.length && missingEpochs[nextMissing] < pt.epochMs,
+      followsMissingSample:
+        nextMissing < missingOrConflictEpochs.length &&
+        missingOrConflictEpochs[nextMissing] < pt.epochMs,
     };
   });
+
+  return { validPoints, conflicts };
 }
 
 function buildSegmentsAndGaps(
@@ -209,11 +296,20 @@ function summarizeExtremesAndRainfall(
   };
 }
 
-const INSUFFICIENT_POINTS: PreparedHydrographResult = {
-  status: "unavailable",
-  reasonCode: "insufficient_points_no_fabrication",
-  message: "Série insuficiente (< 2 medições válidas). O replay requer leituras subdiárias.",
-};
+function buildInsufficientPointsResult(
+  conflicts: readonly TimestampConflict[],
+): Extract<PreparedHydrographResult, { status: "unavailable" }> {
+  return {
+    status: "unavailable",
+    reasonCode: "insufficient_points_no_fabrication",
+    message:
+      conflicts.length > 0
+        ? "Série insuficiente (< 2 medições válidas não conflitantes). Conflitos de timestamp preservados sem escolha arbitrária."
+        : "Série insuficiente (< 2 medições válidas). O replay requer leituras subdiárias.",
+    conflicts,
+    unresolvedConflictCount: conflicts.length,
+  };
+}
 
 export function prepareSyntheticAnaHydrograph(
   rawPoints: readonly RawHydrographPoint[],
@@ -234,16 +330,21 @@ export function prepareHydrograph(
     "stationId" | "stationName" | "nativeStageUnit" | "nominalCadenceMinutes" | "retrospectiveThresholds"
   >,
 ): PreparedHydrographResult {
-  const validPoints = parseValidPoints(rawPoints);
-  if (!validPoints) {
+  const parsed = parseValidPointsAndConflicts(rawPoints);
+  if (!parsed) {
     return {
       status: "unavailable",
       reasonCode: "invalid_timestamps_or_station",
       message: "Série contém timestamps inválidos; hidrograma rejeitado.",
+      conflicts: [],
+      unresolvedConflictCount: 0,
     };
   }
 
-  if (validPoints.length < 2) return INSUFFICIENT_POINTS;
+  const { validPoints, conflicts } = parsed;
+  if (validPoints.length < 2) {
+    return buildInsufficientPointsResult(conflicts);
+  }
 
   // Tolerate clock jitter without bridging a single missing nominal sample.
   const maxGapThresholdMinutes = station.nominalCadenceMinutes * 1.5;
@@ -260,6 +361,8 @@ export function prepareHydrograph(
     points: validPoints,
     segments,
     gaps,
+    conflicts,
+    unresolvedConflictCount: conflicts.length,
     ...summary,
     startEpochMs: validPoints[0].epochMs,
     endEpochMs: (validPoints.at(-1) ?? validPoints[0]).epochMs,
@@ -268,7 +371,7 @@ export function prepareHydrograph(
 
 /**
  * Slices a prepared hydrograph to a user-selected `[startEpochMs, endEpochMs]`
- * sub-window while preserving gaps and refusing `< 2` points.
+ * sub-window while preserving gaps, filtering conflicts, and refusing `< 2` points.
  */
 export function sliceHydrographInterval(
   prepared: Extract<PreparedHydrographResult, { status: "ready" }>,
@@ -284,18 +387,28 @@ export function sliceHydrographInterval(
       status: "unavailable",
       reasonCode: "invalid_timestamps_or_station",
       message: "Intervalo temporal selecionado é inválido.",
+      conflicts: [],
+      unresolvedConflictCount: 0,
     };
   }
+
+  const conflicts = prepared.conflicts.filter(
+    (conflict) => conflict.epochMs >= startEpochMs && conflict.epochMs <= endEpochMs,
+  );
   const points = prepared.points
     .filter((pt) => pt.epochMs >= startEpochMs && pt.epochMs <= endEpochMs)
     .map((point, index) => ({ ...point, index }));
-  if (points.length < 2) return INSUFFICIENT_POINTS;
+  if (points.length < 2) {
+    return buildInsufficientPointsResult(conflicts);
+  }
 
   return {
     ...prepared,
     ...buildSegmentsAndGaps(points, prepared.maxGapThresholdMinutes * 60_000),
     ...summarizeExtremesAndRainfall(points),
     points,
+    conflicts,
+    unresolvedConflictCount: conflicts.length,
     startEpochMs: points[0].epochMs,
     endEpochMs: points[points.length - 1].epochMs,
   };
@@ -311,8 +424,43 @@ export function createInitialReplayState(
     activePoint: prepared.points[0],
     isInsideGap: false,
     activeGap: null,
+    activeConflict: null,
     atEnd: false,
   };
+}
+
+function findActiveConflictForGapSlot(
+  prepared: Extract<PreparedHydrographResult, { status: "ready" }>,
+  gapStartMs: number,
+  gapEndMs: number,
+  clampedMs: number,
+): TimestampConflict | null {
+  const exact = prepared.conflicts.find((c) => c.epochMs === clampedMs);
+  if (exact) return exact;
+
+  const inGap = prepared.conflicts.filter(
+    (c) => c.epochMs > gapStartMs && c.epochMs < gapEndMs,
+  );
+  if (inGap.length === 0) return null;
+
+  const cadenceMs = prepared.nominalCadenceMinutes * 60_000;
+  let nearest = inGap[0];
+  let nearestDistance = Math.abs(inGap[0].epochMs - clampedMs);
+  for (let i = 1; i < inGap.length; i += 1) {
+    const distance = Math.abs(inGap[i].epochMs - clampedMs);
+    if (distance < nearestDistance) {
+      nearest = inGap[i];
+      nearestDistance = distance;
+    }
+  }
+
+  if (nearestDistance <= cadenceMs / 2) {
+    return nearest;
+  }
+  if (inGap.length === 1 && gapEndMs - gapStartMs <= 2 * cadenceMs) {
+    return inGap[0];
+  }
+  return null;
 }
 
 export function seekHydrographReplay(
@@ -327,13 +475,22 @@ export function seekHydrographReplay(
   const atEnd = clampedMs >= prepared.endEpochMs;
 
   for (const gap of prepared.gaps) {
-    if (clampedMs > Date.parse(gap.startUtc) && clampedMs < Date.parse(gap.endUtc)) {
+    const gapStartMs = Date.parse(gap.startUtc);
+    const gapEndMs = Date.parse(gap.endUtc);
+    if (clampedMs > gapStartMs && clampedMs < gapEndMs) {
+      const activeConflict = findActiveConflictForGapSlot(
+        prepared,
+        gapStartMs,
+        gapEndMs,
+        clampedMs,
+      );
       return {
         ...current,
         cursorEpochMs: clampedMs,
         activePoint: null,
         isInsideGap: true,
         activeGap: gap,
+        activeConflict,
         atEnd: false,
       };
     }
@@ -354,6 +511,7 @@ export function seekHydrographReplay(
     activePoint: latestPoint,
     isInsideGap: false,
     activeGap: null,
+    activeConflict: null,
     atEnd,
     isPlaying: atEnd ? false : current.isPlaying,
   };

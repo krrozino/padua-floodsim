@@ -768,6 +768,29 @@ describe("R02-E Hydrograph and replay engine (Section 6)", () => {
     assert.equal(sliced.status, "ready");
     assert.equal(sliced.points.length, 2);
   });
+
+  it("resolves same-timestamp conflicts deterministically regardless of input order in prepareHistoricalHydrograph", () => {
+    const rawPoints = [
+      { timestampUtc: "2026-02-28T17:00:00Z", stageCm: 390 },
+      { timestampUtc: "2026-02-28T17:15:00Z", stageCm: 400 },
+      { timestampUtc: "2026-02-28T17:15:00Z", stageCm: 415 },
+      { timestampUtc: "2026-02-28T17:30:00Z", stageCm: 405 },
+    ];
+    const forward = prepareHistoricalHydrograph({
+      stationId: "RHN-58790002",
+      seriesAvailability: "available_authorized",
+      rawPoints,
+    });
+    const reversed = prepareHistoricalHydrograph({
+      stationId: "RHN-58790002",
+      seriesAvailability: "available_authorized",
+      rawPoints: [...rawPoints].reverse(),
+    });
+    assert.deepEqual(forward, reversed);
+    assert.equal(forward.status, "ready");
+    assert.equal(forward.unresolvedConflictCount, 1);
+    assert.equal(forward.segments.length, 2);
+  });
 });
 
 describe("R02-E Scientific control points and 6-gate spatial validation (Section 4 & 9)", () => {

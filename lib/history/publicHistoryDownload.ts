@@ -1,6 +1,11 @@
 import {
+  DEFAULT_SCIENTIFIC_LIMITATIONS,
+} from "./exportFormats.ts";
+import {
   gaugeCaveat,
-  type PublicHistoryEvent, type PublicStation,
+  historyStatusLabels,
+  type PublicHistoryEvent,
+  type PublicStation,
 } from "./publicHistory.ts";
 
 type DownloadStation = Pick<PublicStation, "id" | "gauge" | "reference">;
@@ -16,6 +21,7 @@ function documentLines(event: PublicHistoryEvent, stations: readonly DownloadSta
     `- Período: ${event.start} a ${event.end}`,
     ...stations.map(({ id, gauge }) => `- Estação ${id} · ${gauge}`),
     `- ${gaugeCaveat}`,
+    `- crosswalkValidated: false`,
     ...(gapNote && stations.some(({ id }) => id === gapNote.stationId)
       ? [`- ${gapNote.text}`]
       : []),
@@ -46,8 +52,56 @@ export function formatPublicComparison(
   ].join("\n");
 }
 
-export function downloadHistoryMarkdown(filename: string, content: string): void {
-  const url = URL.createObjectURL(new Blob([content], { type: "text/markdown;charset=utf-8" }));
+export function formatPublicEventMetadataJson(
+  event: PublicHistoryEvent,
+  stations: readonly PublicStation[],
+): string {
+  const selectedStations = stations
+    .filter(({ id }) => event.stations.some(({ stationId }) => stationId === id))
+    .map((station) => {
+      const obs = event.stations.find(({ stationId }) => stationId === station.id);
+      return {
+        stationId: station.id,
+        name: station.name,
+        gauge: station.gauge,
+        status: obs?.status ?? "unavailable",
+        statusLabel: historyStatusLabels[obs?.status ?? "unavailable"],
+        hasVerifiedMeasurement: obs?.hasVerifiedMeasurement ?? false,
+        crosswalkValidated: false as const,
+        ...(station.reference ? { reference: station.reference } : {}),
+      };
+    })
+    .sort((a, b) => a.stationId.localeCompare(b.stationId));
+
+  const payload = {
+    schemaVersion: 1,
+    provenance: {
+      datasetId: event.id,
+      title: event.title,
+      classification: event.classification,
+      start: event.start,
+      end: event.end,
+      crosswalkValidated: false as const,
+      gaugeCaveat,
+    },
+    conflicts: event.documentaryStages?.length ? 1 : 0,
+    stations: selectedStations,
+    references: [...event.references].sort((a, b) => a.id.localeCompare(b.id)),
+    limitations: [
+      gaugeCaveat,
+      ...DEFAULT_SCIENTIFIC_LIMITATIONS,
+    ],
+  };
+
+  return `${JSON.stringify(payload, null, 2)}\n`;
+}
+
+export function downloadExportFile(
+  filename: string,
+  content: string,
+  mimeType: string,
+): void {
+  const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = filename;
@@ -55,4 +109,8 @@ export function downloadHistoryMarkdown(filename: string, content: string): void
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
+}
+
+export function downloadHistoryMarkdown(filename: string, content: string): void {
+  downloadExportFile(filename, content, "text/markdown;charset=utf-8");
 }
