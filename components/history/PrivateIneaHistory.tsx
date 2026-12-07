@@ -29,6 +29,7 @@ const renderStage = (value: number | null) => value === null ? "—" : stage.for
 
 export function PrivateIneaHistory() {
   const [day, setDay] = useState<ArchiveDay>();
+  const [stations, setStations] = useState<StationSummary[]>([]);
   const [station, setStation] = useState("");
   const [date, setDate] = useState("");
   const [unavailable, setUnavailable] = useState(false);
@@ -36,6 +37,7 @@ export function PrivateIneaHistory() {
   useEffect(() => {
     if (window.location.origin !== "http://127.0.0.1:3177") return;
     const controller = new AbortController();
+    setUnavailable(false);
     const params = new URLSearchParams();
     if (station) params.set("station", station);
     if (date) params.set("date", date);
@@ -47,6 +49,7 @@ export function PrivateIneaHistory() {
       const data: ArchiveDay = await response.json();
       if (!controller.signal.aborted && data.unit === "cm" && Array.isArray(data.stations)) {
         setDay(data);
+        setStations(data.stations);
         setUnavailable(false);
       }
     }).catch(() => {
@@ -56,41 +59,53 @@ export function PrivateIneaHistory() {
   }, [station, date]);
 
   if (!day) return null;
-  const loading = (!!station && day.station !== station) || (!!date && day.date !== date);
+  const activeStation = station || day.station;
+  const stationPending = !!station && day.station !== station;
+  const loading = stationPending || (!!date && day.date !== date);
+  const hideStationDetails = unavailable || stationPending;
   const visible = unavailable || loading ? [] : day.rows;
 
   return (
     <article className="card history-stations-audit-card" aria-labelledby="private-inea-title">
       <h3 id="private-inea-title">INEA · Histórico privado</h3>
-      <p>{day.source} · Estação {day.station} ({day.label}) · Cota em {day.unit}</p>
-      <p>Período UTC com nível numérico de <time>{day.coverage.first}</time> a <time>{day.coverage.last}</time>.</p>
-      <p>{day.clockNote}{day.unresolvedCount > 0 ? ` (${countFormat.format(day.unresolvedCount)} registros excluídos da série UTC.)` : ""}</p>
-      <p>Régua própria do INEA, com referência vertical pendente de confirmação. Sem associação à série ANA ou ao mapa.</p>
+      {!hideStationDetails && (
+        <>
+          <p>{day.source} · Estação {day.station} ({day.label}) · Cota em {day.unit}</p>
+          <p>Período UTC com nível numérico de <time>{day.coverage.first}</time> a <time>{day.coverage.last}</time>.</p>
+          <p>{day.clockNote}{day.unresolvedCount > 0 ? ` (${countFormat.format(day.unresolvedCount)} registros excluídos da série UTC.)` : ""}</p>
+          <p>Régua própria do INEA, com referência vertical pendente de confirmação. Sem associação à série ANA ou ao mapa.</p>
+        </>
+      )}
       <div>
         <label htmlFor="private-inea-station">Estação INEA</label>{" "}
         <select
           id="private-inea-station"
-          value={station || day.station}
+          value={activeStation}
           onChange={(event) => {
             setStation(event.target.value);
             setDate("");
           }}
         >
-          {day.stations.map((item) => (
+          {stations.map((item) => (
             <option key={item.station} value={item.station}>
               {item.label} ({item.station})
             </option>
           ))}
-        </select>{" "}
-        <label htmlFor="private-inea-date">Dia em UTC</label>{" "}
-        <input
-          id="private-inea-date"
-          type="date"
-          value={date || day.date}
-          min={day.coverage.first.slice(0, 10)}
-          max={day.coverage.last.slice(0, 10)}
-          onChange={(event) => setDate(event.target.value)}
-        />
+        </select>
+        {!hideStationDetails && (
+          <>
+            {" "}
+            <label htmlFor="private-inea-date">Dia em UTC</label>{" "}
+            <input
+              id="private-inea-date"
+              type="date"
+              value={date || day.date}
+              min={day.coverage.first.slice(0, 10)}
+              max={day.coverage.last.slice(0, 10)}
+              onChange={(event) => setDate(event.target.value)}
+            />
+          </>
+        )}
       </div>
       {unavailable ? <p role="status">Recorte privado indisponível.</p> :
         loading ? <p role="status">Carregando recorte.</p> :
