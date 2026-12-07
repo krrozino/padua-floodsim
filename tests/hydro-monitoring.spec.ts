@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { ANA_DEMO_MODE, ANA_POLL_MS, ANA_STATION_ID, isAnaReading, type AnaReading } from "../lib/hydro/anaContract";
+import { ANA_DEMO_MODE, ANA_POLL_MS, ANA_STATION_ID, ANA_UNCONFIRMED_OFFSET, isAnaReading, type AnaReading } from "../lib/hydro/anaContract";
 
 const endpoint = `/api/hydro/observations?provider=ana&station=${ANA_STATION_ID}`;
 const measuredAt = "2026-11-25T02:45:00.000Z";
@@ -76,7 +76,7 @@ test("Rio Agora reconsulta e recupera após snapshot inválido ou indisponível"
   await expect(card).toContainText("America/Sao_Paulo");
   await expect(card).toContainText("0,00 m");
   await expect(card.locator(`time[datetime="${measuredAt}"]`).first()).toContainText("23:45");
-  await expect(card.locator(`time[datetime="${retrievedAt}"]`)).toContainText("23:57");
+  await expect(card.locator(`time[datetime="${retrievedAt}"]`)).toContainText("02:57 UTC");
   const table = card.getByRole("table", { name: "Cotas das últimas 24 horas" });
   await expect(table.getByRole("columnheader")).toHaveText(["Data", "Hora", "Nível (m)"]);
   await expect(table.getByRole("cell", { name: "Sem cota válida" })).toBeVisible();
@@ -97,6 +97,34 @@ test("Rio Agora reconsulta e recupera após snapshot inválido ou indisponível"
   await expect(card.getByRole("status")).toHaveText("Atualizado");
   await expect(card).toContainText("1,50 m");
   expect(polls).toBe(6);
+});
+
+test("Rio Agora separa consulta recente da idade da medição com fuso desconhecido", async ({ page }) => {
+  await page.clock.install({ time: new Date(retrievedAt) });
+  await stubExternalMap(page);
+  const reading: AnaReading = {
+    status: "fresh",
+    classification: "observed",
+    snapshot: {
+      classification: "observed",
+      stationId: ANA_STATION_ID,
+      sourceOffset: ANA_UNCONFIRMED_OFFSET,
+      retrievedAt,
+      rows: [{ measuredAt: "2026-11-24T13:00:00.000", updatedAt: null, stageM: 1.25 }],
+    },
+  };
+  await page.route(`**${endpoint}`, (route) => route.fulfill({ json: reading }));
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  const card = page.locator("#realtime-card");
+  await expect(card).toHaveAttribute("data-classification", "observed");
+  await expect(card.getByRole("status")).toHaveText("Consulta recente");
+  await expect(card).toContainText("a idade da medição é desconhecida");
+  await expect(card).toContainText("24/11/2026 às 13:00 (fonte)");
+  await expect(card.locator(`time[datetime="${retrievedAt}"]`)).toContainText("02:57 UTC");
+  reading.status = "stale";
+  await page.clock.fastForward(ANA_POLL_MS + 1_000);
+  await expect(card.getByRole("status")).toHaveText("Desatualizado");
+  await expect(card.getByText("A consulta está atrasada.")).toBeVisible();
 });
 
 test("leitura ANA e mapa SGB são independentes, inclusive em tela estreita", async ({ page }) => {

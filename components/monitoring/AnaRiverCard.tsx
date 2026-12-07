@@ -87,16 +87,16 @@ export function AnaRiverCard({
   }, []);
 
   const status = reading?.status ?? (connectionLost ? "unavailable" : "loading");
-  const labels = {
-    loading: "Consultando…",
-    fresh: "Atualizado",
-    stale: "Desatualizado",
-    unavailable: "Indisponível",
-  };
   const snapshot = reading?.snapshot;
   const latest = snapshot?.rows.find((row) => row.stageM !== null);
   const synthetic = reading?.classification === "synthetic";
   const unconfirmedClock = snapshot?.sourceOffset === ANA_UNCONFIRMED_OFFSET;
+  const labels = {
+    loading: "Consultando…",
+    fresh: unconfirmedClock ? "Consulta recente" : "Atualizado",
+    stale: "Desatualizado",
+    unavailable: "Indisponível",
+  };
 
   return (
     <article ref={cardRef} id={id} tabIndex={-1} className="card realtime"
@@ -133,7 +133,9 @@ export function AnaRiverCard({
           <strong><UtcTime value={snapshot?.retrievedAt} /></strong>
         </div>
       </div>
-      {status === "stale" && <p className="hydro-condition-alert stale">A medição ou a consulta está atrasada.</p>}
+      {status === "stale" && <p className="hydro-condition-alert stale">
+        {unconfirmedClock ? "A consulta está atrasada." : "A medição ou a consulta está atrasada."}
+      </p>}
       {status === "unavailable" && <p className="hydro-condition-alert unavailable">Sem leitura recente disponível.</p>}
       {snapshot && snapshot.rows.length > 0 && (
         <div className="ana-stage-table" role="region" aria-label="Cotas das últimas 24 horas" tabIndex={0}>
@@ -163,6 +165,7 @@ export function AnaRiverCard({
       )}
       <small>
         {synthetic ? "Horários de medição simulados. " : ""}
+        {unconfirmedClock && "Com o fuso da fonte ainda em confirmação, a idade da medição é desconhecida. "}
         O painel consulta a série a cada 5 minutos. O mapa SGB mantém sua seleção independente.
       </small>
     </article>
