@@ -346,7 +346,52 @@ describe("INEA XML deterministic parser", () => {
       now: new Date("2026-11-25T02:55:00Z"),
     });
     assert.equal(conflict.status, "invalid");
+    assert.equal(conflict.publishedAt, null);
+    assert.equal(conflict.observationState, "invalid_data");
+    assert.equal(conflict.timezoneConfirmed, true);
     assert.ok(conflict.qualityFlags.includes("duplicate"));
     assert.ok(conflict.qualityFlags.includes("malformed_payload"));
+  });
+
+  it("populates publishedAt/observationState/timezoneConfirmed and rejects conflicting_rainfall with numeric values", () => {
+    const now = new Date("2026-11-25T02:55:00Z");
+
+    // 1. Duplicate rows at same timestamp with conflicting rainfall values -> rainMm rejected as null
+    const conflictingRainXml = makeSyntheticXml(
+      [
+        makeRecordXml({
+          data_hora: "24/11/2026 23:45",
+          nivel_rio_ultimo: "4.17",
+          chuva_1h: "12.4",
+        }),
+        makeRecordXml({
+          data_hora: "24/11/2026 23:45",
+          nivel_rio_ultimo: "4.17",
+          chuva_1h: "3.8",
+        }),
+      ].join("\n"),
+    );
+    const parsedDuplicateRain = parseIneaStationXml(conflictingRainXml, { now });
+    assert.equal(validateHydroMonitoringResponse(parsedDuplicateRain), true);
+    assert.equal(parsedDuplicateRain.publishedAt, null);
+    assert.equal(parsedDuplicateRain.observationState, "recent_measurement");
+    assert.equal(parsedDuplicateRain.timezoneConfirmed, true);
+    const rain1h = parsedDuplicateRain.rainfall.find((r) => r.window === "1h");
+    assert.ok(rain1h);
+    assert.equal(rain1h.rainMm, null);
+    assert.ok(rain1h.qualityFlags.includes("duplicate"));
+
+    // 2. Inline conflicting_rainfall marker with numeric value -> rainMm rejected as null
+    const inlineConflictingXml = makeSyntheticXml(
+      `<registro>
+        <nome_estacao>Santo Antônio de Pádua</nome_estacao>
+        <data_hora>24/11/2026 23:45</data_hora>
+        <chuva_ultimo status="conflicting_rainfall">5.0</chuva_ultimo>
+        <nivel_rio_ultimo>4.17</nivel_rio_ultimo>
+      </registro>`,
+    );
+    const parsedInline = parseIneaStationXml(inlineConflictingXml, { now });
+    assert.equal(validateHydroMonitoringResponse(parsedInline), true);
+    assert.equal(parsedInline.rainfall[0].rainMm, null);
   });
 });

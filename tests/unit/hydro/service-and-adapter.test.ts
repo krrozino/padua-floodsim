@@ -6,6 +6,7 @@ import { validateHydroMonitoringResponse } from "../../../lib/hydro/contract.ts"
 import {
   buildHydroCacheControlHeader,
   isLiveIneaMonitoringEnabled,
+  parseHydroQueryParams,
   validateHydroQueryParams,
 } from "../../../lib/hydro/httpPolicy.ts";
 import { parseIneaStationXml } from "../../../lib/hydro/ineaParser.ts";
@@ -179,6 +180,27 @@ describe("HTTP query protection and shared CDN cache policy", () => {
     if (!badStation.ok) {
       assert.equal(badStation.error, "unsupported_station");
     }
+
+    const anaCustom = parseHydroQueryParams(
+      new URLSearchParams(
+        "provider=ana&station=58790002&range=custom&from=2026-06-01T00:00:00Z&to=2026-06-02T00:00:00Z&detail=full",
+      ),
+    );
+    assert.equal(anaCustom.ok, true);
+    if (anaCustom.ok) {
+      assert.equal(anaCustom.provider, "ana");
+      assert.equal(anaCustom.stationId, "58790002");
+      assert.equal(anaCustom.range, "custom");
+      assert.equal(anaCustom.detail, "full");
+    }
+
+    const ineaAlias = parseHydroQueryParams(
+      new URLSearchParams("provider=inea&station=INEA-BE7176FE"),
+    );
+    assert.equal(ineaAlias.ok, true);
+    if (ineaAlias.ok) {
+      assert.equal(ineaAlias.stationId, "58789000");
+    }
   });
 
   it("caps shared CDN s-maxage to remaining freshness window and returns no-store for errors", () => {
@@ -261,6 +283,9 @@ describe("HTTP query protection and shared CDN cache policy", () => {
     assert.equal(fetchCalls, 0);
     assert.equal(validateHydroMonitoringResponse(res), true);
     assert.equal(res.status, "unavailable");
+    assert.equal(res.publishedAt, null);
+    assert.equal(res.observationState, "source_unavailable");
+    assert.equal(res.timezoneConfirmed, true);
     assert.equal(res.latestStage, null);
     assert.match(res.message, /em homologação/i);
     assert.equal(buildHydroCacheControlHeader(res), "no-store");

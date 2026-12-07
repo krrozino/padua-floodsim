@@ -1,52 +1,674 @@
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { ANA_POLL_MS, ANA_UNCONFIRMED_OFFSET, isAnaOffset, type AnaSnapshot } from "../lib/hydro/anaContract.ts";
+import { fileURLToPath } from "node:url";
+import {
+  ANA_POLL_MS,
+  ANA_STATION_ID,
+  ANA_UNCONFIRMED_OFFSET,
+  isAnaOffset,
+  type AnaEndpointKind,
+  type AnaMode,
+  type AnaSnapshot,
+} from "../lib/hydro/anaContract.ts";
 import { normalizeAnaSeries } from "../lib/hydro/anaSeries.ts";
-import { anaSnapshotLocation, createAnaUpdater } from "../lib/hydro/anaSnapshot.ts";
+import {
+  ANA_LOCAL_CADENCE_MS,
+  anaSnapshotLocation,
+  createAnaUpdater,
+  isProcessAlive,
+  readAnaSnapshot,
+} from "../lib/hydro/anaSnapshot.ts";
 import { createAnaSyntheticSnapshot } from "../lib/hydro/anaSynthetic.ts";
-import { createAnaAdapter } from "../lib/hydro/providers/anaAdapter.ts";
+import {
+  ANA_MAX_DAILY_QUERIES,
+  openLocalArchive,
+  readLocalArchiveStatus,
+  resolveLocalDataDir,
+  utcDateKey,
+  type LocalHydroArchive,
+} from "../lib/hydro/localArchive.ts";
+import { createLocalSealedSessionStore } from "../lib/hydro/localSessionStore.ts";
+import {
+  AnaHttpError,
+  createAnaAdapter,
+  redactAnaSecrets,
+} from "../lib/hydro/providers/anaAdapter.ts";
 
-const location = anaSnapshotLocation();
-const args = new Set(process.argv.slice(2));
-const synthetic = args.has("--synthetic");
-const { classification, path } = location;
-if (!path || synthetic === args.has("--observed") ||
-    (classification === "synthetic") !== synthetic) {
-  throw new Error("Selecione um modo explícito e configure o caminho absoluto do snapshot.");
+export const COLLECTOR_PID_FILENAME = "collector.pid";
+export const COLLECTOR_STOP_FILENAME = "collector.stop";
+
+export interface CollectorCliOptions {
+  synthetic: boolean;
+  observed: boolean;
+  once: boolean;
+  runOnce: boolean;
+  start: boolean;
+  status: boolean;
+  stop: boolean;
+  stale: boolean;
+  empty: boolean;
+  failure: boolean;
+  dataDir: string | null;
+  cadenceMs: number;
+  maxCycles: number | null;
+  stopTimeoutMs: number;
+  endpointKind: AnaEndpointKind;
+  searchDate?: string;
 }
 
-let collect: () => Promise<AnaSnapshot>;
-if (synthetic) {
-  collect = async () => {
-    if (args.has("--failure")) throw new Error("Falha sintética");
-    return createAnaSyntheticSnapshot(new Date(), {
-      delayMinutes: args.has("--stale") ? 90 : 0,
-      empty: args.has("--empty"),
-    });
+export function parseCollectorArgs(
+  argv: readonly string[],
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): CollectorCliOptions {
+  let synthetic = false;
+  let observed = false;
+  let once = false;
+  let runOnce = false;
+  let start = false;
+  let status = false;
+  let stop = false;
+  let stale = false;
+  let empty = false;
+  let failure = false;
+  let dataDir = resolveLocalDataDir(env);
+  let cadenceMs = ANA_LOCAL_CADENCE_MS;
+  let maxCycles: number | null = null;
+  let stopTimeoutMs = 5_000;
+  let endpointKind: AnaEndpointKind =
+    env.FLOODSIM_ANA_ENDPOINT === "detalhada" ? "detalhada" : "adotada";
+  let searchDate: string | undefined;
+
+  const envCadence = Number(env.FLOODSIM_ANA_LOCAL_CADENCE_MS);
+  if (Number.isFinite(envCadence) && envCadence >= 10) {
+    cadenceMs = Math.floor(envCadence);
+  }
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    switch (arg) {
+      case "--synthetic":
+        synthetic = true;
+        break;
+      case "--observed":
+        observed = true;
+        break;
+      case "--once":
+        once = true;
+        break;
+      case "--run-once":
+        runOnce = true;
+        break;
+      case "--start":
+        start = true;
+        break;
+      case "--status":
+        status = true;
+        break;
+      case "--stop":
+        stop = true;
+        break;
+      case "--stale":
+        stale = true;
+        break;
+      case "--empty":
+        empty = true;
+        break;
+      case "--failure":
+        failure = true;
+        break;
+      case "--data-dir": {
+        const val = argv[i + 1];
+        if (!val || !isAbsolute(val)) {
+          throw new Error("--data-dir exige um caminho absoluto.");
+        }
+        dataDir = val;
+        i += 1;
+        break;
+      }
+      case "--cadence-ms": {
+        const val = Number(argv[i + 1]);
+        if (!Number.isFinite(val) || val < 10) {
+          throw new Error("--cadence-ms inválido.");
+        }
+        cadenceMs = Math.floor(val);
+        i += 1;
+        break;
+      }
+      case "--max-cycles": {
+        const val = Number(argv[i + 1]);
+        if (!Number.isInteger(val) || val < 1) {
+          throw new Error("--max-cycles inválido.");
+        }
+        maxCycles = val;
+        i += 1;
+        break;
+      }
+      case "--stop-timeout-ms": {
+        const val = Number(argv[i + 1]);
+        if (!Number.isFinite(val) || val < 50) {
+          throw new Error("--stop-timeout-ms inválido.");
+        }
+        stopTimeoutMs = Math.floor(val);
+        i += 1;
+        break;
+      }
+      case "--endpoint": {
+        const val = argv[i + 1];
+        if (val !== "adotada" && val !== "detalhada") {
+          throw new Error("--endpoint deve ser adotada ou detalhada.");
+        }
+        endpointKind = val;
+        i += 1;
+        break;
+      }
+      case "--search-date": {
+        searchDate = argv[i + 1];
+        if (!searchDate) {
+          throw new Error("--search-date inválido.");
+        }
+        i += 1;
+        break;
+      }
+      default:
+        throw new Error(`Argumento não reconhecido: ${arg}`);
+    }
+  }
+
+  return {
+    synthetic,
+    observed,
+    once,
+    runOnce,
+    start,
+    status,
+    stop,
+    stale,
+    empty,
+    failure,
+    dataDir,
+    cadenceMs,
+    maxCycles,
+    stopTimeoutMs,
+    endpointKind,
+    searchDate,
   };
-} else {
-  const offset = process.env.FLOODSIM_ANA_SOURCE_OFFSET || ANA_UNCONFIRMED_OFFSET;
-  const identifier = process.env.FLOODSIM_ANA_IDENTIFIER;
-  const password = process.env.FLOODSIM_ANA_PASSWORD;
-  if (!isAnaOffset(offset) || !identifier || !password || process.env.FLOODSIM_ENABLE_ANA_UPDATER !== "true") {
-    throw new Error("Atualizador ANA desativado ou sem configuração operacional verificada.");
-  }
-  const fetchSeries = createAnaAdapter({ identifier, password });
-  collect = async () => normalizeAnaSeries(await fetchSeries(), new Date(), offset, "observed");
 }
 
-const updater = createAnaUpdater({
-  path,
-  classification,
-  collect,
-});
+interface PidRecord {
+  pid: number;
+  startedAt: string;
+  mode: string;
+  cadenceMs: number;
+}
 
-do {
+function readPidRecord(pidFilePath: string): PidRecord | null {
   try {
-    console.log(`Snapshot ANA (${classification}): ${await updater.refresh()}`);
+    if (!existsSync(pidFilePath)) return null;
+    const raw = readFileSync(pidFilePath, "utf8");
+    const parsed = JSON.parse(raw) as Partial<PidRecord>;
+    if (
+      typeof parsed.pid === "number" &&
+      Number.isInteger(parsed.pid) &&
+      parsed.pid > 0
+    ) {
+      return {
+        pid: parsed.pid,
+        startedAt: typeof parsed.startedAt === "string" ? parsed.startedAt : "",
+        mode: typeof parsed.mode === "string" ? parsed.mode : "unknown",
+        cadenceMs:
+          typeof parsed.cadenceMs === "number"
+            ? parsed.cadenceMs
+            : ANA_LOCAL_CADENCE_MS,
+      };
+    }
+    return null;
   } catch {
-    console.error("Falha ao atualizar snapshot ANA. O último snapshot válido foi preservado.");
-    if (args.has("--once")) process.exitCode = 1;
+    return null;
   }
-  if (args.has("--once")) break;
-  await delay(ANA_POLL_MS);
-} while (true);
+}
+
+function classifyErrorCode(error: unknown): { code: string; httpStatus: number | null } {
+  if (error instanceof AnaHttpError) {
+    if (error.status === 401) return { code: "UNAUTHORIZED_401", httpStatus: 401 };
+    if (error.status === 403) return { code: "FORBIDDEN_403", httpStatus: 403 };
+    if (error.status === 429) return { code: "RATE_LIMIT_429", httpStatus: 429 };
+    return { code: `HTTP_${error.status}`, httpStatus: error.status };
+  }
+  const msg = error instanceof Error ? error.message : String(error);
+  if (msg.includes("snapshot rejected")) return { code: "SNAPSHOT_REJECTED", httpStatus: null };
+  if (msg.includes("clock mismatch")) return { code: "CLOCK_MISMATCH", httpStatus: null };
+  if (msg.includes("mode mismatch")) return { code: "MODE_MISMATCH", httpStatus: null };
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+    return { code: "UPSTREAM_TIMEOUT", httpStatus: null };
+  }
+  return { code: "COLLECTION_ERROR", httpStatus: null };
+}
+
+export async function runStatusCommand(
+  opts: CollectorCliOptions,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<Record<string, unknown>> {
+  if (!opts.dataDir) {
+    throw new Error("Configure FLOODSIM_LOCAL_DATA_DIR ou --data-dir para usar --status.");
+  }
+  const pidPath = join(opts.dataDir, COLLECTOR_PID_FILENAME);
+  const pidRecord = readPidRecord(pidPath);
+  const running = pidRecord !== null && isProcessAlive(pidRecord.pid);
+  const archiveStatus = readLocalArchiveStatus(
+    opts.dataDir,
+    utcDateKey(),
+    ANA_STATION_ID,
+    ANA_MAX_DAILY_QUERIES,
+  );
+  const location = anaSnapshotLocation(env);
+  const reading = location.path ? await readAnaSnapshot(location) : null;
+  const latestRow = reading?.snapshot?.rows.find((r) => r.stageM !== null) ?? null;
+
+  return {
+    collectorStatus: running ? "running" : archiveStatus.collectorStatus,
+    running,
+    pid: running && pidRecord ? pidRecord.pid : null,
+    mode: env.FLOODSIM_ANA_MODE ?? "disabled",
+    cadenceMs: pidRecord?.cadenceMs ?? opts.cadenceMs,
+    dailyQueryCount: archiveStatus.dailyQueryCount,
+    dailyQueryCap: archiveStatus.dailyQueryCap,
+    lastRunAtUtc: archiveStatus.lastRunAtUtc,
+    lastSuccessAtUtc: archiveStatus.lastSuccessAtUtc,
+    lastFailureAtUtc: archiveStatus.lastFailureAtUtc,
+    lastErrorCode: archiveStatus.lastErrorCode,
+    totalStoredObservations: archiveStatus.totalStoredObservations,
+    snapshotConfigured: location.path !== null,
+    lastRetrievedAt: reading?.snapshot?.retrievedAt ?? null,
+    lastMeasuredAt: latestRow?.measuredAt ?? null,
+    sourceOffset: reading?.snapshot?.sourceOffset ?? null,
+  };
+}
+
+export async function runStopCommand(
+  opts: CollectorCliOptions,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<{ stopped: boolean; wasRunning: boolean; graceful: boolean }> {
+  if (!opts.dataDir) {
+    throw new Error("Configure FLOODSIM_LOCAL_DATA_DIR ou --data-dir para usar --stop.");
+  }
+  mkdirSync(opts.dataDir, { recursive: true, mode: 0o700 });
+  const pidPath = join(opts.dataDir, COLLECTOR_PID_FILENAME);
+  const stopPath = join(opts.dataDir, COLLECTOR_STOP_FILENAME);
+  const snapshotLocation = anaSnapshotLocation(env);
+  const lockPath = snapshotLocation.path ? `${snapshotLocation.path}.lock` : null;
+
+  const pidRecord = readPidRecord(pidPath);
+  if (!pidRecord || !isProcessAlive(pidRecord.pid)) {
+    await unlink(pidPath).catch(() => undefined);
+    await unlink(stopPath).catch(() => undefined);
+    return { stopped: true, wasRunning: false, graceful: true };
+  }
+
+  await writeFile(stopPath, `${new Date().toISOString()}\n`, { mode: 0o600 });
+
+  const deadline = Date.now() + opts.stopTimeoutMs;
+  let graceful = false;
+  try {
+    while (Date.now() < deadline) {
+      const stillAlive = isProcessAlive(pidRecord.pid);
+      const pidExists = existsSync(pidPath);
+      const lockExists = lockPath ? existsSync(lockPath) : false;
+      if (!stillAlive && !pidExists && !lockExists) {
+        graceful = true;
+        break;
+      }
+      await delay(50);
+    }
+
+    if (!graceful && process.platform !== "win32" && isProcessAlive(pidRecord.pid)) {
+      try {
+        process.kill(pidRecord.pid, "SIGTERM");
+      } catch {
+        // ignore if exited concurrently
+      }
+      const posixDeadline = Date.now() + 2_000;
+      while (Date.now() < posixDeadline) {
+        if (!isProcessAlive(pidRecord.pid) && !existsSync(pidPath)) {
+          graceful = true;
+          break;
+        }
+        await delay(50);
+      }
+    }
+  } finally {
+    await unlink(stopPath).catch(() => undefined);
+  }
+
+  const stillRunning = isProcessAlive(pidRecord.pid);
+  if (!stillRunning) {
+    await unlink(pidPath).catch(() => undefined);
+  }
+  return {
+    stopped: !stillRunning,
+    wasRunning: true,
+    graceful: graceful || !stillRunning,
+  };
+}
+
+export async function runCollectorCli(
+  argv: readonly string[],
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  overrides?: {
+    fetcher?: typeof fetch;
+    now?: () => number;
+  },
+): Promise<number> {
+  if (Boolean(env.VERCEL?.trim() || env.VERCEL_ENV?.trim())) {
+    throw new Error(
+      "O coletor CLI local (run-ana-snapshot) é exclusivo para execução local e está desativado no ambiente serverless da Vercel.",
+    );
+  }
+  const opts = parseCollectorArgs(argv, env);
+  const now = overrides?.now ?? Date.now;
+
+  if (opts.status) {
+    const statusObj = await runStatusCommand(opts, env);
+    console.log(JSON.stringify(statusObj, null, 2));
+    return 0;
+  }
+
+  if (opts.stop) {
+    const stopRes = await runStopCommand(opts, env);
+    console.log(JSON.stringify(stopRes));
+    return stopRes.stopped ? 0 : 1;
+  }
+
+  const location = anaSnapshotLocation(env);
+  const { classification, path } = location;
+  if (
+    !path ||
+    opts.synthetic === opts.observed ||
+    (classification === "synthetic") !== opts.synthetic
+  ) {
+    throw new Error(
+      "Selecione um modo explícito e configure o caminho absoluto do snapshot.",
+    );
+  }
+
+  if (opts.start && !opts.dataDir) {
+    throw new Error("Configure FLOODSIM_LOCAL_DATA_DIR ou --data-dir para usar --start.");
+  }
+
+  const useArchive = Boolean(opts.dataDir);
+  const archive: LocalHydroArchive | null = useArchive && opts.dataDir
+    ? openLocalArchive(opts.dataDir)
+    : null;
+
+  const isLocalCadenceMode = opts.start || opts.runOnce || useArchive;
+  const effectiveCadenceMs = isLocalCadenceMode ? opts.cadenceMs : ANA_POLL_MS;
+
+  const cycleState: {
+    payloadJson: string | null;
+    snapshot: AnaSnapshot | null;
+    budgetBlocked: boolean;
+  } = {
+    payloadJson: null,
+    snapshot: null,
+    budgetBlocked: false,
+  };
+
+  const identifier = env.FLOODSIM_ANA_IDENTIFIER;
+  const password = env.FLOODSIM_ANA_PASSWORD;
+  const offset = env.FLOODSIM_ANA_SOURCE_OFFSET || ANA_UNCONFIRMED_OFFSET;
+
+  let collect: () => Promise<AnaSnapshot>;
+  if (opts.synthetic) {
+    collect = async () => {
+      if (opts.failure) throw new Error("Falha sintética");
+      const snapshot = createAnaSyntheticSnapshot(new Date(now()), {
+        delayMinutes: opts.stale ? 90 : 0,
+        empty: opts.empty,
+        cadenceMs: isLocalCadenceMode ? effectiveCadenceMs : undefined,
+      });
+      cycleState.payloadJson = JSON.stringify(snapshot);
+      cycleState.snapshot = snapshot;
+      return snapshot;
+    };
+  } else {
+    if (
+      !isAnaOffset(offset) ||
+      !identifier ||
+      !password ||
+      env.FLOODSIM_ENABLE_ANA_UPDATER !== "true"
+    ) {
+      throw new Error(
+        "Atualizador ANA desativado ou sem configuração operacional verificada.",
+      );
+    }
+    const sessionStore = opts.dataDir
+      ? createLocalSealedSessionStore(opts.dataDir, { env, now })
+      : undefined;
+    const adapter = createAnaAdapter({
+      identifier,
+      password,
+      fetcher: overrides?.fetcher,
+      now,
+      sessionStore,
+      endpointKind: opts.endpointKind,
+      searchDate: opts.searchDate,
+      reauthOn401: true,
+    });
+
+    collect = async () => {
+      if (archive) {
+        const budget = archive.incrementDailyQueryCount(
+          utcDateKey(now()),
+          ANA_STATION_ID,
+          ANA_MAX_DAILY_QUERIES,
+        );
+        if (!budget.allowed) {
+          cycleState.budgetBlocked = true;
+          throw new Error("ANA daily query budget exhausted (96/day)");
+        }
+      }
+      const { payload, metadata } = await adapter.fetchWithMetadata();
+      cycleState.payloadJson = JSON.stringify(payload);
+      const normalized = normalizeAnaSeries(
+        payload,
+        new Date(now()),
+        offset,
+        "observed",
+        {
+          endpointKind: metadata.endpointKind,
+          stationId: metadata.stationId,
+        },
+      );
+      const snapshot: AnaSnapshot = {
+        ...normalized,
+        endpointKind: metadata.endpointKind,
+        ...(isLocalCadenceMode ? { cadenceMs: effectiveCadenceMs } : {}),
+      };
+      cycleState.snapshot = snapshot;
+      return snapshot;
+    };
+  }
+
+  const updater = createAnaUpdater({
+    path,
+    classification,
+    collect,
+    now,
+    cadenceMs: isLocalCadenceMode ? effectiveCadenceMs : ANA_POLL_MS,
+  });
+
+  const getCycleSnapshot = (): AnaSnapshot | null => cycleState.snapshot;
+
+  async function executeSingleCycle(): Promise<{ ok: boolean; exitCode: number }> {
+    const startedAtUtc = new Date(now()).toISOString();
+    cycleState.payloadJson = null;
+    cycleState.snapshot = null;
+    cycleState.budgetBlocked = false;
+
+    try {
+      const result = await updater.refresh();
+      const finishedAtUtc = new Date(now()).toISOString();
+      const savedSnapshot = getCycleSnapshot();
+
+      if (archive && result === "saved" && savedSnapshot) {
+        const payloadSha = createHash("sha256")
+          .update(cycleState.payloadJson ?? JSON.stringify(savedSnapshot), "utf8")
+          .digest("hex");
+        archive.upsertSnapshotObservations(savedSnapshot, payloadSha);
+      }
+
+      archive?.recordRun({
+        runId: randomUUID(),
+        stationId: ANA_STATION_ID,
+        startedAtUtc,
+        finishedAtUtc,
+        mode: classification as AnaMode,
+        status: result,
+        httpStatus: result === "saved" ? 200 : null,
+        rowCount: savedSnapshot?.rows.length ?? 0,
+        errorCode: null,
+      });
+
+      console.log(`Snapshot ANA (${classification}): ${result}`);
+      return { ok: true, exitCode: 0 };
+    } catch (error) {
+      const finishedAtUtc = new Date(now()).toISOString();
+      if (cycleState.budgetBlocked) {
+        archive?.recordRun({
+          runId: randomUUID(),
+          stationId: ANA_STATION_ID,
+          startedAtUtc,
+          finishedAtUtc,
+          mode: classification as AnaMode,
+          status: "budget_exhausted",
+          httpStatus: null,
+          rowCount: 0,
+          errorCode: "BUDGET_EXHAUSTED",
+        });
+        console.log(`Snapshot ANA (${classification}): skipped`);
+        return { ok: true, exitCode: 0 };
+      }
+
+      const { code, httpStatus } = classifyErrorCode(error);
+      archive?.recordRun({
+        runId: randomUUID(),
+        stationId: ANA_STATION_ID,
+        startedAtUtc,
+        finishedAtUtc,
+        mode: classification as AnaMode,
+        status: "failed",
+        httpStatus,
+        rowCount: 0,
+        errorCode: code,
+      });
+
+      const safeErrMsg = redactAnaSecrets(
+        error instanceof Error ? error.message : String(error),
+        [identifier, password],
+      );
+      console.error(
+        `Falha ao atualizar snapshot ANA (${code}: ${safeErrMsg}). O último snapshot válido foi preservado.`,
+      );
+      return { ok: false, exitCode: 1 };
+    }
+  }
+
+  let pidFilePath: string | null = null;
+  let stopFilePath: string | null = null;
+  let stopRequested = false;
+
+  const onSignal = () => {
+    stopRequested = true;
+  };
+
+  try {
+    if (opts.once || opts.runOnce) {
+      const res = await executeSingleCycle();
+      return res.exitCode;
+    }
+
+    if (opts.start && opts.dataDir) {
+      mkdirSync(opts.dataDir, { recursive: true, mode: 0o700 });
+      pidFilePath = join(opts.dataDir, COLLECTOR_PID_FILENAME);
+      stopFilePath = join(opts.dataDir, COLLECTOR_STOP_FILENAME);
+
+      const existingPid = readPidRecord(pidFilePath);
+      if (existingPid && isProcessAlive(existingPid.pid) && existingPid.pid !== process.pid) {
+        throw new Error(`Coletor local já está ativo (PID ${existingPid.pid}).`);
+      }
+
+      // Clean up any stale stop sentinel before entering daemon loop.
+      rmSync(stopFilePath, { force: true });
+      writeFileSync(
+        pidFilePath,
+        JSON.stringify({
+          pid: process.pid,
+          startedAt: new Date(now()).toISOString(),
+          mode: classification,
+          cadenceMs: effectiveCadenceMs,
+        } satisfies PidRecord),
+        { mode: 0o600 },
+      );
+      process.on("SIGINT", onSignal);
+      process.on("SIGTERM", onSignal);
+    }
+
+    let cycles = 0;
+    while (!stopRequested) {
+      if (stopFilePath && existsSync(stopFilePath)) {
+        break;
+      }
+
+      await executeSingleCycle();
+      cycles += 1;
+
+      if (opts.maxCycles !== null && cycles >= opts.maxCycles) {
+        break;
+      }
+
+      const sleepTotal = opts.start ? effectiveCadenceMs : ANA_POLL_MS;
+      const chunkMs = Math.min(1_000, Math.max(20, Math.floor(sleepTotal / 5)));
+      const sleepUntil = Date.now() + sleepTotal;
+
+      while (Date.now() < sleepUntil && !stopRequested) {
+        if (stopFilePath && existsSync(stopFilePath)) {
+          stopRequested = true;
+          break;
+        }
+        const remaining = sleepUntil - Date.now();
+        if (remaining <= 0) break;
+        await delay(Math.min(chunkMs, remaining));
+      }
+    }
+    return 0;
+  } finally {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    if (pidFilePath) {
+      await rm(pidFilePath, { force: true }).catch(() => undefined);
+    }
+    if (stopFilePath) {
+      await rm(stopFilePath, { force: true }).catch(() => undefined);
+    }
+    archive?.close();
+  }
+}
+
+const isMain =
+  process.argv[1] !== undefined &&
+  resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+
+if (isMain) {
+  runCollectorCli(process.argv.slice(2))
+    .then((code) => {
+      if (code !== 0) process.exitCode = code;
+    })
+    .catch((error) => {
+      console.error(
+        redactAnaSecrets(error instanceof Error ? error.message : String(error)),
+      );
+      process.exitCode = 1;
+    });
+}

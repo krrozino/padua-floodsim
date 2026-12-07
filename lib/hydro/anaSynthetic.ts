@@ -15,7 +15,11 @@ const seededLevels = new Map(seed.map((sample) => [sample.minutesAgo, sample]));
 
 export function createAnaSyntheticSnapshot(
   generatedAt: Date,
-  { delayMinutes = 0, empty = false } = {},
+  {
+    delayMinutes = 0,
+    empty = false,
+    cadenceMs,
+  }: { delayMinutes?: number; empty?: boolean; cadenceMs?: number } = {},
 ): AnaSnapshot {
   const bucket = Math.floor(generatedAt.getTime() / ANA_POLL_MS) * ANA_POLL_MS;
   const items = empty ? [] : Array.from({ length: SAMPLE_COUNT }, (_, index) => {
@@ -30,5 +34,18 @@ export function createAnaSyntheticSnapshot(
       Cota_Adotada_Status: sample?.Cota_Adotada_Status ?? "0",
     };
   });
-  return normalizeAnaSeries({ status: "OK", code: 200, items }, generatedAt, DEMO_OFFSET, "synthetic");
+  const snapshot = normalizeAnaSeries(
+    { status: "OK", code: 200, items },
+    generatedAt,
+    DEMO_OFFSET,
+    "synthetic",
+  );
+  if (
+    typeof cadenceMs === "number" &&
+    Number.isFinite(cadenceMs) &&
+    cadenceMs > 0
+  ) {
+    return { ...snapshot, cadenceMs };
+  }
+  return snapshot;
 }
