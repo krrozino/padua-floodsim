@@ -126,13 +126,15 @@ Em 2015 e anos posteriores, cabeçalhos com UTC/GMT recebem carimbo UTC. Seriais
 
 O resumo do comando distingue a primeira/última célula marcada da primeira/última linha com nível numérico. O banco e o resumo permanecem em ambiente privado. A validação das permissões e do destino cabe à coordenação antes de qualquer uso da saída na aplicação ou na hospedagem.
 
-### Consulta local privada de Ponte
+### Consulta local privada do acervo INEA
 
-A versão padrão do app não tem rota de leitura do acervo. Para o ensaio autorizado, compile o app e prepare uma cópia de execução com `.next`, `public`, `package.json` e dependências disponíveis em um diretório de D: fora do Git. Não coloque o banco nessa cópia. Em PowerShell, na pasta de execução:
+A versão padrão do app não tem rota de leitura do acervo. Para o ensaio autorizado, compile o app e prepare uma cópia de execução com `.next`, `public`, `package.json` e dependências disponíveis em um diretório de D: fora do Git. Não coloque os bancos nessa cópia. Em PowerShell, na pasta de execução:
 
 ```powershell
 $env:FLOODSIM_PRIVATE_INEA = '1'
-node D:/programations/padua-floodsim-official-collection/scripts/run-private-inea-history.mjs 'D:/pasta-privada/ponte-entrega.sqlite' DIGEST_CONFERIDO
+node D:/programations/padua-floodsim-official-collection/scripts/run-private-inea-history.mjs `
+  'D:/pasta-privada/ponte-entrega.sqlite' DIGEST_PONTE `
+  'D:/pasta-privada/padua-drive-import.sqlite' DIGEST_PADUA
 ```
 
-Abra `http://127.0.0.1:3177` e selecione **Histórico → Ponte Paraoquena · Histórico privado**. A seleção diária opera em UTC e mostra as cotas bruta e corrigida, lacunas e a classificação disponível. A leitura exige a origem local exata e o banco verificado de Ponte, aberto somente para leitura. O navegador recebe um dia por consulta e o endpoint não permite cache. Não use proxy, túnel ou hospedagem. Pare o processo e retire a variável para desativar o acesso. O TEST acadêmico e o servidor normal não incluem esse leitor.
+Abra `http://127.0.0.1:3177` e selecione **Histórico → INEA · Histórico privado**. A seleção de estação alterna entre os bancos verificados de Ponte Paraoquena (`INEA-BE7176FE`) e Santo Antônio de Pádua (`INEA-213042120`), mantendo a seleção diária em UTC com cotas bruta e corrigida, lacunas, conflitos e classificação disponível. A leitura exige a origem local exata e os bancos verificados, abertos somente para leitura. O navegador recebe um dia por consulta e o endpoint não permite cache. Não use proxy, túnel ou hospedagem. Pare o processo e retire a variável para desativar o acesso. O TEST acadêmico e o servidor normal não incluem esse leitor.
