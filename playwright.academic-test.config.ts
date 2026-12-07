@@ -1,8 +1,18 @@
 import { defineConfig } from "@playwright/test";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const runtime = process.env.FLOODSIM_ACADEMIC_RUNTIME;
-if (!runtime) throw new Error("Informe FLOODSIM_ACADEMIC_RUNTIME com o pacote extraído.");
+const receiptFile = process.env.FLOODSIM_ACADEMIC_RECEIPT;
+if (!receiptFile) throw new Error("Informe FLOODSIM_ACADEMIC_RECEIPT com o recibo da extração.");
+const receipt = JSON.parse(readFileSync(receiptFile, "utf8").replace(/^\uFEFF/, ""));
+const runtime = receipt.extracted;
+const digest = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+if (digest(receipt.archive) !== receipt.sha256 ||
+    digest(resolve(runtime, "academic-inputs.json")) !== receipt.manifestSha256 ||
+    readFileSync(resolve(runtime, ".next/BUILD_ID"), "utf8").trim() !== receipt.manifestSha256.slice(0, 24)) {
+  throw new Error("O arquivo, o manifesto e a compilação precisam corresponder ao recibo.");
+}
 const guard = resolve("tests/fixtures/hydro/read-only-runtime.cjs");
 const origin = "http://127.0.0.1:3057";
 
@@ -10,6 +20,7 @@ export default defineConfig({
   testDir: "./academic-test/tests",
   testMatch: "academic-synthetic.spec.ts",
   workers: 1,
+  metadata: { archiveSha256: receipt.sha256, manifestSha256: receipt.manifestSha256 },
   use: {
     baseURL: origin,
     serviceWorkers: "block",
