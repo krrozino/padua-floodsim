@@ -4042,3 +4042,295 @@ a {
   text-align: start;
   border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
 }
+
+/* Rio Agora M4 Evolution: ObservationState, Window Metrics, Interactive Chart */
+.card.realtime {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hydro-observation-state,
+.hydro-timezone-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.hydro-observation-state[data-observation-state="recent_measurement"] {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1e40af;
+}
+
+.hydro-observation-state[data-observation-state="recent_query"],
+.hydro-timezone-pill {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.hydro-observation-state[data-observation-state="delayed_data"] {
+  background: #fff7ed;
+  border-color: #fdba74;
+  color: #9a3412;
+}
+
+.hydro-observation-state[data-observation-state="source_unavailable"],
+.hydro-observation-state[data-observation-state="no_measurements"],
+.hydro-observation-state[data-observation-state="invalid_data"] {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+
+.hydro-conversion-sub {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.rio-agora-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.rio-agora-metric-box {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 10px;
+  min-width: 0;
+}
+
+.rio-agora-metric-box span {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.rio-agora-metric-box strong {
+  display: block;
+  font-size: 12.5px;
+  color: var(--navy);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.rio-agora-chart-panel {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  min-width: 0;
+}
+
+.rio-agora-chart-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.rio-agora-range-bar,
+.rio-agora-zoom-bar,
+.rio-agora-pan-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.rio-agora-range-btn,
+.rio-agora-zoom-btn {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: var(--navy);
+  border-radius: 7px;
+  padding: 5px 10px;
+  min-height: 36px;
+  font-size: 12px;
+  font-weight: 700;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.rio-agora-range-btn:hover:not(:disabled),
+.rio-agora-zoom-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.rio-agora-range-btn.active {
+  background: #dbeafe;
+  border-color: #3b82f6;
+  color: #1d4ed8;
+}
+
+.rio-agora-range-btn:disabled,
+.rio-agora-range-btn[aria-disabled="true"],
+.rio-agora-zoom-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  background: #f1f5f9;
+}
+
+.rio-agora-zoom-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+.rio-agora-pan-bar {
+  margin-bottom: 8px;
+}
+
+.rio-agora-custom-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.rio-agora-custom-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.rio-agora-custom-form input {
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  padding: 5px 8px;
+  min-height: 36px;
+  background: #ffffff;
+  color: var(--navy);
+  font-size: 12px;
+}
+
+.rio-agora-range-hint {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.rio-agora-range-error {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--danger);
+}
+
+.rio-agora-empty-chart {
+  padding: 16px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px dashed #cbd5e1;
+  font-size: 12.5px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.rio-agora-svg-wrap {
+  width: 100%;
+  background: #ffffff;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  padding: 4px;
+  overflow: hidden;
+}
+
+.rio-agora-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.rio-agora-svg [data-chart-point="true"] {
+  cursor: pointer;
+}
+
+.rio-agora-svg [data-chart-point="true"]:focus-visible {
+  outline: 2px solid #0f2f5f;
+}
+
+.rio-agora-tooltip {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #bfdbfe;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--navy);
+}
+
+.rio-agora-tooltip small {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.rio-agora-chart-legend {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.rio-agora-chart-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.legend-line-series {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  background: #1764d2;
+}
+
+.legend-band-gap {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: rgba(217, 119, 6, 0.25);
+  border: 1px solid rgba(217, 119, 6, 0.55);
+}
+
+@media (max-width: 520px) {
+  .river-grid,
+  .rio-agora-metrics-grid {
+    grid-template-columns: 1fr;
+  }
+  .rio-agora-chart-panel {
+    padding: 10px;
+  }
+}

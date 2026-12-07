@@ -38,7 +38,9 @@ export function MonitoringSection({
           <div>
             <h2 id="monitoring-page-title">Monitoramento do Rio Pomba</h2>
             <p>
-              Leituras da estação Santo Antônio de Pádua II e inventário das estações da bacia local.
+              Leituras da estação Santo Antônio de Pádua II (RHN 58790002),
+              coletor local desacoplado (15 min · teto de 96 consultas/dia) e
+              inventário das estações da bacia local.
             </p>
           </div>
           <button
@@ -215,18 +217,45 @@ export function DataSourcesSection({
             </p>
             <dl className="meta-list">
               <div>
-                <dt>Janela e atualização</dt>
-                <dd>Últimas 24 h. O painel consulta a série a cada 5 min.</dd>
+                <dt>Endpoints e contrato temporal</dt>
+                <dd>
+                  Suporte a <code>HidroinfoanaSerieTelemetricaAdotada/v1</code> e{" "}
+                  <code>HidroinfoanaSerieTelemetricaDetalhada/v1</code>, com
+                  conversão de centímetros para metros e separação explícita de{" "}
+                  <code>measuredAt</code>, <code>sourceUpdatedAt</code>,{" "}
+                  <code>retrievedAt</code> e <code>publishedAt</code>.
+                </dd>
               </div>
               <div>
-                <dt>Horários</dt>
-                <dd>Medição e consulta à fonte são informadas separadamente, em horário de Brasília.</dd>
+                <dt>Janela, coletor local e arquivo</dt>
+                <dd>
+                  Últimas 24 h no snapshot operacional (<code>atual.json</code>). O
+                  painel consulta a série a cada 5 min sem disparar coleta no
+                  servidor; o coletor local desacoplado opera em cadência de
+                  15 min (máximo de 96 consultas/dia) e grava janelas estendidas
+                  em <code>collector_archive.sqlite</code> apenas quando
+                  configurado e autorizado (<code>crosswalkValidated = false</code>).
+                </dd>
               </div>
               <div>
-                <dt>Referência documental legada</dt>
+                <dt>Horários e fuso da fonte</dt>
+                <dd>
+                  Medição e consulta à fonte são informadas separadamente, em
+                  horário de Brasília quando confirmado; sem confirmação do fuso
+                  de origem, preserva-se o relógio da fonte sem fabricar UTC.
+                </dd>
+              </div>
+              <div>
+                <dt>Referência documental legada e auditoria passiva INEA</dt>
                 <dd>
                   Alerta de Cheias INEA, estação Santo Antônio de Pádua
-                  (INEA 213042120 / ANA FLU 58774000 / ANA PLU 2141094).
+                  (INEA 213042120 / ANA FLU 58774000 / ANA PLU 2141094). Inspeção
+                  passiva em 2026-12-07T20:41:08Z confirmou página HTML com dois
+                  iframes SAMEORIGIN (<code>hidro213042120.html</code> e{" "}
+                  <code>graficos213042120.html</code>), limiares próprios (4,00 m /
+                  5,00 m, não aplicáveis à 58790002) e ausência de licença
+                  aberta de redistribuição — coleta ao vivo mantida desativada (
+                  <code>FLOODSIM_ENABLE_LIVE_INEA=false</code>).
                 </dd>
               </div>
             </dl>

@@ -217,3 +217,147 @@ test("Rio Agora em modo demo lê uma série sintética real do endpoint local", 
   await expect(table.getByRole("row")).toHaveCount(97);
   await expect(table.getByRole("cell", { name: "Sem cota válida" })).toHaveCount(1);
 });
+
+test("Rio Agora exibe conversão, indicadores verificáveis, lacunas sem interpolação e limiares condicionais da 58790002", async ({ page }) => {
+  await stubExternalMap(page);
+  const tLatest = Date.parse("2026-11-25T15:00:00.000Z");
+  const iso = (minutesAgo: number) => new Date(tLatest - minutesAgo * 60_000).toISOString();
+  const payload: AnaReading = {
+    status: "fresh",
+    classification: "observed",
+    observationState: "recent_measurement",
+    timezoneConfirmed: true,
+    unitOriginal: "cm",
+    crosswalkValidated: false,
+    availableRanges: ["6h", "12h", "24h"],
+    publishedAt: null,
+    rainfall: {
+      rainMm: 12.4,
+      windowMinutes: 60,
+      coverageKnown: false,
+      measuredAt: iso(0),
+      unitOriginal: "mm",
+    },
+    snapshot: {
+      classification: "observed",
+      stationId: ANA_STATION_ID,
+      sourceOffset: "-03:00",
+      retrievedAt: iso(-2),
+      rows: [
+        { measuredAt: iso(0), updatedAt: null, stageM: 1.5, rawStageCm: 150, unitOriginal: "cm", qcStatus: "0" },
+        { measuredAt: iso(75 + 29 / 60), updatedAt: null, stageM: 1.6, rawStageCm: 160, unitOriginal: "cm", qcStatus: "0" },
+        { measuredAt: iso(90), updatedAt: null, stageM: null, rawStageCm: null, unitOriginal: "cm", qcStatus: "1" },
+        { measuredAt: iso(180), updatedAt: null, stageM: 1.35, rawStageCm: 135, unitOriginal: "cm", qcStatus: "0" },
+        { measuredAt: iso(360), updatedAt: null, stageM: 1.2, rawStageCm: 120, unitOriginal: "cm", qcStatus: "0" },
+      ],
+    },
+  };
+
+  await page.clock.install({ time: new Date(iso(-2)) });
+  await page.route(`**${endpoint}`, (route) => route.fulfill({ json: payload }));
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+
+  const card = page.locator("#realtime-card");
+  await expect(card.locator("[data-observation-state='recent_measurement']")).toBeVisible();
+  await expect(card).toContainText("1,50 m");
+  await expect(card).toContainText("150 cm originais (÷ 100)");
+
+  const metrics = card.getByLabel("Indicadores verificáveis da janela");
+  await expect(metrics).toContainText("Variação 1 hIndisponível");
+  await expect(metrics).toContainText("+0,15 m (+15,0 cm)");
+  await expect(metrics).toContainText("+0,30 m (+30,0 cm)");
+  await expect(metrics).toContainText("1,60 m / 1,20 m");
+  await expect(metrics).toContainText("-7,9 cm/h");
+  await expect(metrics).toContainText("cobertura indisponível");
+
+  const chart = card.getByLabel("Gráfico interativo de nível do Rio Pomba");
+  await expect(chart.locator("[data-gap-band]")).toHaveCount(3);
+  await expect(chart.locator("[data-chart-segment]")).toHaveCount(4);
+  await expect(chart.locator("[data-reference-line='attention']")).toBeVisible();
+  await expect(chart.locator("[data-reference-line='alert']")).toBeVisible();
+  await expect(chart.locator("[data-reference-line='flood']")).toBeVisible();
+  await expect(chart).not.toContainText("4,00 m");
+  await expect(chart).not.toContainText("5,00 m");
+
+  for (const disabledLabel of ["7d", "30d", "Personalizado"]) {
+    const btn = chart.getByRole("button", { name: disabledLabel, exact: true });
+    await expect(btn).toBeDisabled();
+    await expect(btn).toHaveAttribute("aria-disabled", "true");
+  }
+});
+
+test("Rio Agora não faz fallback para 24h em falha de janela histórica e envia intervalo customizado em UTC", async ({ page }) => {
+  await stubExternalMap(page);
+  const tLatest = Date.parse("2026-11-25T15:00:00.000Z");
+  const iso = (minutesAgo: number) => new Date(tLatest - minutesAgo * 60_000).toISOString();
+  const baseReading: AnaReading = {
+    status: "fresh",
+    classification: "observed",
+    observationState: "recent_measurement",
+    timezoneConfirmed: true,
+    unitOriginal: "cm",
+    crosswalkValidated: false,
+    availableRanges: ["6h", "12h", "24h", "7d", "30d", "custom"],
+    publishedAt: null,
+    snapshot: {
+      classification: "observed",
+      stationId: ANA_STATION_ID,
+      sourceOffset: "-03:00",
+      retrievedAt: iso(-1),
+      rows: [
+        { measuredAt: iso(0), updatedAt: null, stageM: 1.5, rawStageCm: 150, unitOriginal: "cm", qcStatus: "0" },
+        { measuredAt: iso(15), updatedAt: null, stageM: 1.45, rawStageCm: 145, unitOriginal: "cm", qcStatus: "0" },
+        { measuredAt: iso(420), updatedAt: null, stageM: 1.1, rawStageCm: 110, unitOriginal: "cm", qcStatus: "0" },
+      ],
+    },
+  };
+
+  const requestedUrls: string[] = [];
+  await page.route("**/api/hydro/observations?*", async (route) => {
+    const url = new URL(route.request().url());
+    requestedUrls.push(url.search);
+    const range = url.searchParams.get("range");
+    if (range === "7d") {
+      return route.fulfill({
+        status: 503,
+        json: { classification: "observed", snapshot: null, status: "unavailable", observationState: "source_unavailable" },
+      });
+    }
+    if (range === "custom") {
+      return route.fulfill({ status: 200, json: baseReading });
+    }
+    return route.fulfill({ status: 200, json: baseReading });
+  });
+
+  await page.clock.install({ time: new Date(iso(-1)) });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+
+  const card = page.locator("#realtime-card");
+  await expect(card.getByRole("table", { name: "Cotas das últimas 24 horas" })).toBeVisible();
+
+  // Dynamic caption for 6h
+  await card.getByRole("button", { name: "6h", exact: true }).click();
+  await expect(card.getByRole("table", { name: "Cotas das últimas 6 horas" })).toBeVisible();
+
+  // Archive 7d failure MUST NOT display 24h metrics or table under "7d"
+  await card.getByRole("button", { name: "7d", exact: true }).click();
+  await expect(card.getByText("Arquivo histórico indisponível")).toBeVisible();
+  await expect(card.getByText("Máxima / Mínima (7d)")).toHaveCount(0);
+  await expect(card.getByRole("table")).toHaveCount(0);
+
+  // Return to 24h restores metrics and 24h table
+  await card.getByRole("button", { name: "Voltar para 24h" }).click();
+  await expect(card.getByRole("table", { name: "Cotas das últimas 24 horas" })).toBeVisible();
+
+  // Custom range parses datetime-local explicitly as UTC (not browser local timezone)
+  await card.getByRole("button", { name: "Personalizado", exact: true }).click();
+  await card.getByLabel("De (UTC)").fill("2026-11-24T12:00");
+  await card.getByLabel("Até (UTC)").fill("2026-11-25T15:00");
+  await card.getByRole("button", { name: "Aplicar", exact: true }).click();
+
+  const customQuery = requestedUrls.find((q) => q.includes("range=custom"));
+  expect(customQuery).toBeDefined();
+  const params = new URLSearchParams(customQuery);
+  expect(params.get("from")).toBe("2026-11-24T12:00:00.000Z");
+  expect(params.get("to")).toBe("2026-11-25T15:00:00.000Z");
+});

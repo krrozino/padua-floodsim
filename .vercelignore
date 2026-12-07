@@ -1,0 +1,41 @@
+node_modules
+.next
+out
+.git
+.worktrees
+.vercel
+.sonar
+.env*
+*.tsbuildinfo
+
+# Restricted / bulk hydrological & GIS data
+data/raw/**
+data/interim/**
+data/cache/**
+data/processed/hydrology/**
+
+# Private local collector state, SQLite, sessions, locks, logs
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.log
+ana-session*.json
+ana-session.key
+collector.pid
+collector.stop
+*.lock
+atual.json
+
+# Local-only CLI collector, academic-test harness, Python research & test suites
+scripts/run-ana-snapshot.ts
+scripts/build-academic-test.mjs
+scripts/verify-academic-test.mjs
+scripts/research/**
+academic-test/**
+tests/**
+test-results/**
+playwright-report/**
+playwright*.config.ts
+__pycache__/
+*.py[cod]

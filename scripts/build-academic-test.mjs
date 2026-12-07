@@ -21,6 +21,8 @@ const shared = [
   "components/history/FloodHistorySection.tsx",
   "components/history/HistoricalHydrographViewer.tsx",
   "components/monitoring/AnaRiverCard.tsx",
+  "components/monitoring/RioAgoraChart.tsx",
+  "lib/history/exportFormats.ts",
   "lib/history/hydrographCore.ts",
   "lib/history/hydrographTypes.ts",
   "lib/history/normalize.ts",
@@ -29,6 +31,8 @@ const shared = [
   "lib/hydro/anaContract.ts",
   "lib/hydro/anaSeries.ts",
   "lib/hydro/anaSynthetic.ts",
+  "lib/hydro/temporalContract.ts",
+  "lib/hydro/windowMetrics.ts",
   "tests/fixtures/hydro/ana-58790002-synthetic.json",
 ];
 const entries = [
