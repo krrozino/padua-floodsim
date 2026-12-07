@@ -1,3 +1,5 @@
+import { isObservationState, type ObservationState } from "./temporalContract.ts";
+
 export type HydroQualityFlag =
   | "missing"
   | "duplicate"
@@ -99,6 +101,9 @@ export interface HydroMonitoringResponse {
   };
   measuredAt: string | null;
   retrievedAt: string;
+  publishedAt?: string | null;
+  observationState?: ObservationState;
+  timezoneConfirmed?: boolean;
   ageMinutes: number | null;
   freshnessPolicy: {
     expectedCadenceMinutes: number;
@@ -224,6 +229,25 @@ export function validateHydroMonitoringResponse(
     return false;
   }
   if (!isIsoDateString(value.retrievedAt)) return false;
+  if (
+    value.publishedAt !== undefined &&
+    value.publishedAt !== null &&
+    !isIsoDateString(value.publishedAt)
+  ) {
+    return false;
+  }
+  if (
+    value.observationState !== undefined &&
+    !isObservationState(value.observationState)
+  ) {
+    return false;
+  }
+  if (
+    value.timezoneConfirmed !== undefined &&
+    typeof value.timezoneConfirmed !== "boolean"
+  ) {
+    return false;
+  }
   if (!isNonEmptyString(value.message) || !isNonEmptyString(value.scientificDisclaimer)) {
     return false;
   }
