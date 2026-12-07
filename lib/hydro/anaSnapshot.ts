@@ -98,8 +98,13 @@ export function createAnaUpdater(options: {
       if (previous && now() - Date.parse(previous.retrievedAt) < ANA_POLL_MS) return "skipped";
       lastAttempt = now();
       const snapshot = await options.collect();
-      if (!isAnaSnapshot(snapshot) || snapshot.classification !== options.classification) {
+      if (!isAnaSnapshot(snapshot) || snapshot.classification !== options.classification ||
+          snapshot.rows.length === 0 || Date.parse(snapshot.retrievedAt) > now()) {
         throw new Error("ANA snapshot rejected");
+      }
+      if (previous && (previous.sourceOffset !== snapshot.sourceOffset ||
+          Date.parse(snapshot.retrievedAt) <= Date.parse(previous.retrievedAt))) {
+        throw new Error("ANA snapshot clock mismatch");
       }
       const temporary = `${options.path}.${randomUUID()}.tmp`;
       try {

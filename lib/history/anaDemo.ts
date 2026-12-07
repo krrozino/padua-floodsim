@@ -3,6 +3,7 @@ import {
   type RawHydrographPoint,
 } from "./hydrograph.ts";
 import { parseHistoricalUtcIso } from "./normalize.ts";
+import { isAnaSnapshot } from "../hydro/anaContract.ts";
 
 export const MAX_ANA_DEMO_FILE_BYTES = 256 * 1024;
 const MAX_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -34,6 +35,15 @@ function readPoint(input: unknown): RawHydrographPoint {
 
 export function readAnaDemoHydrograph(text: string) {
   const snapshot: unknown = JSON.parse(text);
+  if (isAnaSnapshot(snapshot) && snapshot.classification === "synthetic") {
+    const points = snapshot.rows.slice().reverse().map(({ measuredAt, stageM }) => ({
+      timestampUtc: measuredAt,
+      stageCm: stageM === null ? null : stageM * 100,
+      qualityFlag: stageM === null ? "missing" as const : "valid" as const,
+    }));
+    if (points.length < 2 || points.length > 97) throw new Error("Use um recorte sintético de até 97 amostras.");
+    return prepareSyntheticAnaHydrograph(points.map(readPoint));
+  }
   if (
     !isObject(snapshot) ||
     snapshot.schemaVersion !== 1 ||

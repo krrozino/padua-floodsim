@@ -48,6 +48,9 @@ test("the read-only ANA demo builds a 24-hour synthetic series with a valid zero
   assert.equal(anaSnapshotLocation(env).path, null);
   assert.equal(isLiveIneaMonitoringEnabled(env), false);
   assert.equal(isLiveIneaMonitoringEnabled({ FLOODSIM_ENABLE_LIVE_INEA: "true" }), true);
+  assert.equal(isLiveIneaMonitoringEnabled({
+    FLOODSIM_ANA_MODE: "synthetic", FLOODSIM_ENABLE_LIVE_INEA: "true",
+  }), false);
 });
 
 test("ANA validates station and dates, converts cm, orders and resolves revisions", () => {
@@ -115,6 +118,7 @@ test("ANA collector is independent of reads, serializes writers and respects cad
   let upstream = 0;
   let rejectUpstream = false;
   let empty = false;
+  let changeClock = false;
   let unblock: () => void = () => undefined;
   let notifyStarted: () => void = () => undefined;
   const started = new Promise<void>((resolve) => { notifyStarted = resolve; });
@@ -124,6 +128,7 @@ test("ANA collector is independent of reads, serializes writers and respects cad
     notifyStarted();
     await pause;
     if (rejectUpstream) throw new Error("synthetic provider offline");
+    if (changeClock) return { ...createAnaSyntheticSnapshot(new Date(tick)), sourceOffset: "-02:00" };
     return normalizeAnaSeries(series(empty ? [] : [reading("05", "0")]), new Date(tick), "-03:00", "synthetic");
   };
   const updater = createAnaUpdater({ ...location, now, collect });
@@ -153,15 +158,22 @@ test("ANA collector is independent of reads, serializes writers and respects cad
   assert.equal(upstream, 2);
   rejectUpstream = false;
   empty = true;
-  assert.equal(await updater.refresh(), "saved");
-  assert.deepEqual((await readAnaSnapshot(location, now)).snapshot?.rows, []);
+  const previousBytes = await readFile(path, "utf8");
+  await assert.rejects(updater.refresh(), /snapshot rejected/);
+  assert.equal(await readFile(path, "utf8"), previousBytes);
+  assert.equal((await readAnaSnapshot(location, now)).snapshot, null);
+  tick += ANA_POLL_MS;
+  empty = false;
+  changeClock = true;
+  await assert.rejects(updater.refresh(), /clock mismatch/);
+  assert.equal(await readFile(path, "utf8"), previousBytes);
   assert.equal((await readAnaSnapshot({ path, classification: "observed" }, now)).snapshot, null);
   const wrongMode = createAnaUpdater({ path, classification: "observed", now, collect });
   await assert.rejects(wrongMode.refresh(), /mode mismatch/);
   assert.equal(anaSnapshotLocation({ FLOODSIM_ANA_OBSERVED_SNAPSHOT: path }).path, null);
   await writeFile(path, "{truncated");
   assert.equal((await readAnaSnapshot(location, now)).snapshot, null);
-  assert.equal(upstream, 3);
+  assert.equal(upstream, 4);
 });
 
 test("ANA adapter reuses authentication, bounds query and aborts on its deadline", async () => {

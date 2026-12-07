@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readAnaDemoHydrograph } from "../../../lib/history/anaDemo.ts";
+import { createAnaSyntheticSnapshot } from "../../../lib/hydro/anaSynthetic.ts";
 
 const sample = {
   schemaVersion: 1,
@@ -36,4 +37,14 @@ test("rejects observed input, excessive windows, duplicate timestamps and bad qu
   for (const input of inputs) {
     assert.throws(() => readAnaDemoHydrograph(JSON.stringify(input)));
   }
+});
+
+test("replays a collected synthetic snapshot and refuses the observed classification", () => {
+  const snapshot = createAnaSyntheticSnapshot(new Date("2026-01-01T03:00:00Z"));
+  const replay = readAnaDemoHydrograph(JSON.stringify(snapshot));
+  assert.equal(replay.status, "ready");
+  assert.equal(replay.minPoint.stageCm, 0);
+  assert.equal(replay.gaps.length, 1);
+  assert.equal(replay.retrospectiveThresholds.length, 0);
+  assert.throws(() => readAnaDemoHydrograph(JSON.stringify({ ...snapshot, classification: "observed" })));
 });

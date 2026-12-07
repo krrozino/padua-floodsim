@@ -50,7 +50,7 @@ export function AnaDemoPanel() {
     <details className="card history-stations-audit-card">
       <summary>Reproduzir série sintética no Histórico</summary>
       <p className="section-lead history-sublead">
-        Selecione o JSON de teste do importador ANA para reproduzir um recorte
+        Selecione o JSON sintético do importador ou do piloto Rio Agora para reproduzir um recorte
         de até 24 horas de Pádua II (58790002). O arquivo é lido no navegador.
         As cotas são sintéticas e independentes dos limiares oficiais e do mapa.
       </p>

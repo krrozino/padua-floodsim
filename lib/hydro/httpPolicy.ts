@@ -13,7 +13,7 @@ export const LIVE_INEA_FEATURE_FLAG = "FLOODSIM_ENABLE_LIVE_INEA";
 export function isLiveIneaMonitoringEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  return env.FLOODSIM_ANA_MODE !== ANA_DEMO_MODE &&
+  return env.FLOODSIM_ANA_MODE !== ANA_DEMO_MODE && env.FLOODSIM_ANA_MODE !== "synthetic" &&
     env[LIVE_INEA_FEATURE_FLAG]?.trim().toLowerCase() === "true";
 }
 

@@ -74,6 +74,16 @@ test("Rio Agora reads a private file and polls independently of the synthetic wr
     await expect(card).toContainText("0,00 m");
     await expect(card.locator(`time[datetime="${retrievedAt}"]`)).toBeVisible();
     await expect(card.getByRole("cell", { name: "Sem cota v\u00e1lida" })).toBeVisible();
+    await page.getByRole("link", { name: "Histórico", exact: true }).click();
+    await page.getByText("Reproduzir série sintética no Histórico", { exact: true }).click();
+    await page.locator("#ana-demo-file").setInputFiles({
+      name: "snapshot-sintetico.json", mimeType: "application/json", buffer: Buffer.from(saved),
+    });
+    const cursor = page.getByRole("slider", { name: "Cursor temporal do hidrograma" });
+    await expect(cursor).toBeVisible();
+    const start = await cursor.inputValue();
+    await cursor.press("End");
+    expect(await cursor.inputValue()).not.toBe(start);
     expect(await readFile(path, "utf8")).toBe(saved);
     expect((await readdir(dirname(path))).filter((name) => name.startsWith(basename(path)))).toEqual([basename(path)]);
   } finally {
