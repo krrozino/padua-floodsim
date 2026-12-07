@@ -1,0 +1,84 @@
+from hashlib import sha256
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import unittest
+from zipfile import ZipFile
+
+from scripts.research.hydrology.import_inea_history import NS, REL_ID, import_history
+
+
+def make_fixture(path, early_clock, early_sheet):
+    namespace = NS[1:-1]
+    relation = REL_ID.split("}")[0][1:]
+    years = [early_sheet, "2026"]
+    relations = "<Relationships>" + "".join(
+        f'<Relationship Id="r{i}" Type="{relation}/worksheet" Target="worksheets/sheet{i}.xml"/>'
+        for i in range(2)
+    ) + "</Relationships>"
+    sheets = "".join(f'<sheet name="{year}" r:id="r{i}"/>' for i, year in enumerate(years))
+
+    def worksheet(rows):
+        # Reordered columns exercise the layout rather than Excel positions.
+        data = []
+        for number, row in enumerate(rows, start=1):
+            cells = "".join(
+                f'<c r="{col}{number}" t="inlineStr"><is><t>{value}</t></is></c>'
+                for col, value in zip("ABCDE", row) if value is not None
+            )
+            data.append(f'<row r="{number}">{cells}</row>')
+        return f'<worksheet xmlns="{namespace}"><sheetData>{"".join(data)}</sheetData></worksheet>'
+
+    with ZipFile(path, "w") as book:
+        book.writestr("xl/workbook.xml", f'<workbook xmlns="{namespace}" xmlns:r="{relation}"><sheets>{sheets}</sheets></workbook>')
+        book.writestr("xl/_rels/workbook.xml.rels", relations)
+        book.writestr("xl/worksheets/sheet0.xml", worksheet([
+            ("NÍVEL (m)", early_clock),
+            ("0", "2014-02-15T23:45:00"),
+        ]))
+        book.writestr("xl/worksheets/sheet1.xml", worksheet([
+            ("Tripa Final",),
+            ("NÍVEL (m)", "Data e Hora (GMT)", "Correção Nível", "Classificação", "Origem Nível"),
+            ("0", "46023", None, "Bruto", "Bruto"),
+            ("0", "46023", None, "Bruto", "Bruto"),
+            ("SD", "46023.010416666664", "1,23", "Ajustado", "Bruto"),
+            ("1.7", "46023.020833333336", None, "Suspeito", None),
+            ("1.8", "46023.020833333336", None, "Suspeito", None),
+        ]))
+
+
+class IneaHistoryImportTest(unittest.TestCase):
+    def test_private_station_layout_clock_duplicates_and_missing(self):
+        for station, early_sheet, early_clock, rule in [
+            ("INEA-213042120", "2013", "DATA E HORA", "local_unresolved"),
+            ("INEA-BE7176FE", "2014", "DATA E HORA UTC", "unresolved_header_conflict"),
+        ]:
+            with self.subTest(station=station), TemporaryDirectory() as directory:
+                source = Path(directory) / "fictitious.xlsx"
+                destination = Path(directory) / "private.sqlite"
+                make_fixture(source, early_clock, early_sheet)
+                digest = sha256(source.read_bytes()).hexdigest()
+                with self.assertRaisesRegex(ValueError, "SHA-256"):
+                    import_history(source, destination, station, "0" * 64, synthetic=True)
+                self.assertFalse(destination.exists())
+                import_history(source, destination, station, digest, synthetic=True)
+                database = sqlite3.connect(destination)
+                try:
+                    self.assertEqual(database.execute(
+                        "SELECT timestamp_utc, clock_rule FROM source_rows WHERE sheet=?", (early_sheet,)
+                    ).fetchone(), (None, rule))
+                    self.assertEqual(database.execute(
+                        """SELECT timestamp_utc, level_raw_cm, level_corrected_cm, source_count, conflict
+                           FROM normalized ORDER BY timestamp_utc"""
+                    ).fetchall(), [
+                        ("2026-01-01T00:00:00Z", 0, None, 2, 0),
+                        ("2026-01-01T00:15:00Z", None, 123, 1, 0),
+                        ("2026-01-01T00:30:00Z", None, None, 2, 1),
+                    ])
+                    metadata = dict(database.execute("SELECT * FROM provenance"))
+                    self.assertEqual(metadata["station_id"], station)
+                    self.assertEqual(metadata["classification"], "synthetic_fixture")
+                finally:
+                    database.close()
+                with self.assertRaises(FileExistsError):
+                    import_history(source, destination, station, digest, synthetic=True)
