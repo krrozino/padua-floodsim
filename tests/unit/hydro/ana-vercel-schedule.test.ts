@@ -1,0 +1,240 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { RuntimeCache } from "@vercel/functions";
+import {
+  ANA_POLL_MS,
+  ANA_RUNTIME_CACHE_TTL_S,
+  ANA_SCHEDULE_STALE_MS,
+  ANA_UNCONFIRMED_OFFSET,
+  ANA_WINDOW_MS,
+} from "../../../lib/hydro/anaContract.ts";
+import {
+  anaRuntimeCacheClassification,
+  buildAnaRuntimeCacheNamespace,
+  readAnaRuntimeCache,
+  refreshAnaRuntimeCache,
+} from "../../../lib/hydro/anaRuntimeCache.ts";
+import { normalizeAnaSeries } from "../../../lib/hydro/anaSeries.ts";
+import { createAnaSchedulePostHandler, DEFAULT_ANA_SCHEDULE_NAME } from "../../../lib/hydro/anaScheduleCollector.ts";
+
+const BASE_TIME = Date.parse("2026-12-07T18:00:00.000Z");
+
+class FakeRuntimeCache implements RuntimeCache {
+  readonly store = new Map<string, { value: unknown; ttl?: number; tags?: string[]; expiresAt: number }>();
+  private readonly now: () => number;
+
+  constructor(now: () => number) {
+    this.now = now;
+  }
+
+  async get(key: string): Promise<unknown | null> {
+    const entry = this.store.get(key);
+    if (!entry) return null;
+    if (this.now() >= entry.expiresAt) {
+      this.store.delete(key);
+      return null;
+    }
+    return entry.value;
+  }
+
+  async set(key: string, value: unknown, options?: { name?: string; tags?: string[]; ttl?: number }): Promise<void> {
+    const ttlMs = (options?.ttl ?? 3600) * 1000;
+    this.store.set(key, {
+      value,
+      ttl: options?.ttl,
+      tags: options?.tags,
+      expiresAt: this.now() + ttlMs,
+    });
+  }
+
+  async delete(key: string): Promise<void> {
+    this.store.delete(key);
+  }
+
+  async expireTag(tag: string | string[]): Promise<void> {
+    const tags = new Set(Array.isArray(tag) ? tag : [tag]);
+    for (const [key, entry] of this.store.entries()) {
+      if (entry.tags?.some((item) => tags.has(item))) {
+        this.store.delete(key);
+      }
+    }
+  }
+}
+
+function makeScheduleRequest(overrides: Record<string, string> = {}): Request {
+  const headers = new Headers({
+    "ce-specversion": "1.0",
+    "ce-type": "com.vercel.schedule.v1beta",
+    "ce-source": "/vercel/schedules",
+    "ce-id": "exec-001",
+    "ce-vssscheduledat": new Date(BASE_TIME).toISOString(),
+    "ce-vssscheduleid": "sched-001",
+    "ce-vssschedulename": DEFAULT_ANA_SCHEDULE_NAME,
+    "ce-vssnamespace": "default",
+    "ce-vssschedulesource": "static",
+    "ce-vssexpression": "*/15 * * * *",
+    ...overrides,
+  });
+  return new Request("https://preview.example.vercel.app/api/internal/ana-collect", {
+    method: "POST",
+    headers,
+  });
+}
+
+function anaPayload(minute: string, stageCm: string | null) {
+  return {
+    status: "OK",
+    code: 200,
+    items: [
+      {
+        codigoestacao: "58790002",
+        Data_Hora_Medicao: `2026-12-07 15:${minute}:00.0`,
+        Data_Atualizacao: `2026-12-07 15:${minute}:00.0`,
+        Cota_Adotada: stageCm,
+        Cota_Adotada_Status: "0",
+      },
+    ],
+  };
+}
+
+test("runtime cache namespace segregates project, environment and candidate", () => {
+  const previewA = buildAnaRuntimeCacheNamespace({
+    VERCEL_PROJECT_ID: "prj_floodsim",
+    VERCEL_ENV: "preview",
+    VERCEL_GIT_COMMIT_SHA: "8aa3de0fca9f4acd266df8d45d825fae2c893e25",
+  });
+  const previewB = buildAnaRuntimeCacheNamespace({
+    VERCEL_PROJECT_ID: "prj_floodsim",
+    VERCEL_ENV: "preview",
+    VERCEL_GIT_COMMIT_SHA: "deadbeef1234567890",
+  });
+  const prod = buildAnaRuntimeCacheNamespace({
+    VERCEL_PROJECT_ID: "prj_floodsim",
+    VERCEL_ENV: "production",
+    VERCEL_GIT_COMMIT_SHA: "8aa3de0fca9f4acd266df8d45d825fae2c893e25",
+  });
+
+  assert.notEqual(previewA, previewB);
+  assert.notEqual(previewA, prod);
+  assert.equal(previewA, "floodsim-ana:prj_floodsim:preview:8aa3de0fca9f");
+  assert.equal(anaRuntimeCacheClassification({ FLOODSIM_ANA_MODE: "observed" }), null);
+  assert.equal(anaRuntimeCacheClassification({ FLOODSIM_ANA_MODE: "demo", FLOODSIM_ANA_RUNTIME_CACHE: "true" }), null);
+  assert.equal(anaRuntimeCacheClassification({ FLOODSIM_ANA_MODE: "observed", FLOODSIM_ANA_RUNTIME_CACHE: "true" }), "observed");
+});
+
+test("private schedule handler rejects unauthenticated or invalid CloudEvent requests and production", async () => {
+  let tick = BASE_TIME;
+  const cache = new FakeRuntimeCache(() => tick);
+  const env = {
+    VERCEL_ENV: "preview",
+    FLOODSIM_ANA_MODE: "synthetic",
+    FLOODSIM_ANA_RUNTIME_CACHE: "true",
+  };
+  const handler = createAnaSchedulePostHandler({ env, cache, now: () => tick });
+
+  const unauthenticated = await handler(
+    new Request("https://preview.example.vercel.app/api/internal/ana-collect", { method: "POST" }),
+  );
+  assert.equal(unauthenticated.status, 400);
+
+  const wrongType = await handler(makeScheduleRequest({ "ce-type": "com.example.other" }));
+  assert.equal(wrongType.status, 400);
+
+  const prodHandler = createAnaSchedulePostHandler({
+    env: { ...env, VERCEL_ENV: "production" },
+    cache,
+    now: () => tick,
+  });
+  await assert.rejects(prodHandler(makeScheduleRequest()), /disabled in production/);
+  assert.equal(cache.store.size, 0);
+
+  const disabledHandler = createAnaSchedulePostHandler({
+    env: { VERCEL_ENV: "preview", FLOODSIM_ANA_MODE: "observed" },
+    cache,
+    now: () => tick,
+  });
+  await assert.rejects(disabledHandler(makeScheduleRequest()), /not enabled/);
+
+  const wrongNameHandler = createAnaSchedulePostHandler({ env, cache, now: () => tick });
+  await assert.rejects(wrongNameHandler(makeScheduleRequest({ "ce-vssschedulename": "other-job" })), /Unexpected schedule name/);
+});
+
+test("schedule collector writes 24h TTL, respects Vercel jitter stale window, and preserves last valid copy on failure", async () => {
+  let tick = BASE_TIME;
+  const now = () => tick;
+  const cache = new FakeRuntimeCache(now);
+  const env = {
+    VERCEL_PROJECT_ID: "prj_floodsim",
+    VERCEL_ENV: "preview",
+    FLOODSIM_ANA_CACHE_NAMESPACE: "test-preview-01",
+    FLOODSIM_ANA_MODE: "observed",
+    FLOODSIM_ANA_RUNTIME_CACHE: "true",
+    FLOODSIM_ENABLE_ANA_UPDATER: "true",
+  };
+
+  assert.equal((await readAnaRuntimeCache({ env, cache, now })).status, "unavailable");
+
+  let shouldFail = false;
+  let stageCm: string | null = "125";
+  const handler = createAnaSchedulePostHandler({
+    env,
+    cache,
+    now,
+    collectObserved: async () => {
+      if (shouldFail) throw new Error("ANA upstream 503");
+      return normalizeAnaSeries(anaPayload("00", stageCm), new Date(tick), ANA_UNCONFIRMED_OFFSET, "observed");
+    },
+  });
+
+  const first = await handler(makeScheduleRequest());
+  assert.equal(first.status, 200);
+  const stored = [...cache.store.values()][0];
+  assert.equal(stored.ttl, ANA_RUNTIME_CACHE_TTL_S);
+
+  // Within Vercel Schedules 15m cadence + 15m jitter (20m > 2*ANA_POLL_MS local, still fresh on Vercel)
+  tick = BASE_TIME + 20 * 60_000;
+  assert.ok(tick - BASE_TIME > 2 * ANA_POLL_MS);
+  const withinJitter = await readAnaRuntimeCache({ env, cache, now });
+  assert.equal(withinJitter.status, "fresh");
+  assert.equal(withinJitter.snapshot?.sourceOffset, ANA_UNCONFIRMED_OFFSET);
+  assert.equal(withinJitter.snapshot?.rows[0].stageM, 1.25);
+
+  // Failure must preserve the last valid copy
+  shouldFail = true;
+  await assert.rejects(handler(makeScheduleRequest()), /ANA upstream 503/);
+  const preserved = await readAnaRuntimeCache({ env, cache, now });
+  assert.equal(preserved.status, "fresh");
+  assert.equal(preserved.snapshot?.rows[0].stageM, 1.25);
+
+  // Beyond cadence + jitter + margin (35m) becomes stale
+  tick = BASE_TIME + ANA_SCHEDULE_STALE_MS;
+  const stale = await readAnaRuntimeCache({ env, cache, now });
+  assert.equal(stale.status, "stale");
+  assert.equal(stale.snapshot?.rows[0].stageM, 1.25);
+
+  // Recovery updates cache back to fresh
+  shouldFail = false;
+  stageCm = "0";
+  const recovered = await handler(makeScheduleRequest());
+  assert.equal(recovered.status, 200);
+  const freshAgain = await readAnaRuntimeCache({ env, cache, now });
+  assert.equal(freshAgain.status, "fresh");
+  assert.equal(freshAgain.snapshot?.rows[0].stageM, 0);
+
+  // Rejecting invalid/empty update preserves previous valid copy
+  await assert.rejects(
+    refreshAnaRuntimeCache({
+      classification: "observed",
+      env,
+      cache,
+      now,
+      collect: async () => normalizeAnaSeries(anaPayload("00", "900"), new Date(tick), "-03:00", "observed"),
+    }),
+    /clock mismatch/,
+  );
+  assert.equal((await readAnaRuntimeCache({ env, cache, now })).snapshot?.rows[0].stageM, 0);
+
+  // After 24h moving window expires, cache returns unavailable
+  tick += ANA_WINDOW_MS;
+  assert.equal((await readAnaRuntimeCache({ env, cache, now })).status, "unavailable");
+});

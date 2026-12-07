@@ -5,6 +5,7 @@ import {
   validateHydroQueryParams,
 } from "@/lib/hydro/httpPolicy";
 import { ANA_DEMO_MODE, ANA_STATION_ID, type AnaReading } from "@/lib/hydro/anaContract";
+import { anaRuntimeCacheClassification, readAnaRuntimeCache } from "@/lib/hydro/anaRuntimeCache";
 import { readAnaSnapshot } from "@/lib/hydro/anaSnapshot";
 import { createAnaSyntheticSnapshot } from "@/lib/hydro/anaSynthetic";
 import { hydroMonitoringService } from "@/lib/hydro/service";
@@ -23,7 +24,9 @@ export async function GET(request: NextRequest) {
     }
     const reading: AnaReading = process.env.FLOODSIM_ANA_MODE === ANA_DEMO_MODE
       ? { status: "fresh", classification: "synthetic", snapshot: createAnaSyntheticSnapshot(new Date()) }
-      : await readAnaSnapshot();
+      : anaRuntimeCacheClassification() !== null
+        ? await readAnaRuntimeCache()
+        : await readAnaSnapshot();
     return NextResponse.json(reading, {
       status: reading.status === "unavailable" ? 503 : 200,
       headers,

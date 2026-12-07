@@ -45,12 +45,12 @@ async function loadSnapshot(path: string): Promise<AnaSnapshot | null> {
   }
 }
 
-export async function readAnaSnapshot(
-  location = anaSnapshotLocation(),
+export function evaluateAnaSnapshotReading(
+  snapshot: AnaSnapshot | null,
+  classification: AnaMode,
   now: () => number = Date.now,
-): Promise<AnaReading> {
-  const { classification, path } = location;
-  const snapshot = path ? await loadSnapshot(path) : null;
+  staleConsultationMs: number = 2 * ANA_POLL_MS,
+): AnaReading {
   const timestamp = now();
   const consultationAge = snapshot ? timestamp - Date.parse(snapshot.retrievedAt) : Infinity;
   if (!snapshot || snapshot.classification !== classification || consultationAge < 0 || consultationAge >= ANA_WINDOW_MS) {
@@ -59,13 +59,13 @@ export async function readAnaSnapshot(
   const latest = snapshot.rows.find((row) => row.stageM !== null);
   if (snapshot.sourceOffset === ANA_UNCONFIRMED_OFFSET) {
     const status = !latest ? "unavailable"
-      : consultationAge >= 2 * ANA_POLL_MS ? "stale"
+      : consultationAge >= staleConsultationMs ? "stale"
       : "fresh";
     return { classification, status, snapshot };
   }
   const age = latest ? timestamp - Date.parse(latest.measuredAt) : Infinity;
   const status = age >= ANA_WINDOW_MS ? "unavailable"
-    : age >= ANA_STALE_MS || consultationAge >= 2 * ANA_POLL_MS ? "stale"
+    : age >= ANA_STALE_MS || consultationAge >= staleConsultationMs ? "stale"
     : "fresh";
   return {
     classification,
@@ -75,6 +75,34 @@ export async function readAnaSnapshot(
       rows: snapshot.rows.filter((row) => timestamp - Date.parse(row.measuredAt) < ANA_WINDOW_MS),
     },
   };
+}
+
+export function validateAnaSnapshotUpdate(
+  previous: AnaSnapshot | null,
+  snapshot: AnaSnapshot,
+  classification: AnaMode,
+  nowMs: number,
+): void {
+  if (previous && previous.classification !== classification) {
+    throw new Error("ANA snapshot mode mismatch");
+  }
+  if (!isAnaSnapshot(snapshot) || snapshot.classification !== classification ||
+      snapshot.rows.length === 0 || Date.parse(snapshot.retrievedAt) > nowMs) {
+    throw new Error("ANA snapshot rejected");
+  }
+  if (previous && (previous.sourceOffset !== snapshot.sourceOffset ||
+      Date.parse(snapshot.retrievedAt) <= Date.parse(previous.retrievedAt))) {
+    throw new Error("ANA snapshot clock mismatch");
+  }
+}
+
+export async function readAnaSnapshot(
+  location = anaSnapshotLocation(),
+  now: () => number = Date.now,
+): Promise<AnaReading> {
+  const { classification, path } = location;
+  const snapshot = path ? await loadSnapshot(path) : null;
+  return evaluateAnaSnapshotReading(snapshot, classification, now, 2 * ANA_POLL_MS);
 }
 
 export function createAnaUpdater(options: {
@@ -105,14 +133,7 @@ export function createAnaUpdater(options: {
       if (previous && now() - Date.parse(previous.retrievedAt) < ANA_POLL_MS) return "skipped";
       lastAttempt = now();
       const snapshot = await options.collect();
-      if (!isAnaSnapshot(snapshot) || snapshot.classification !== options.classification ||
-          snapshot.rows.length === 0 || Date.parse(snapshot.retrievedAt) > now()) {
-        throw new Error("ANA snapshot rejected");
-      }
-      if (previous && (previous.sourceOffset !== snapshot.sourceOffset ||
-          Date.parse(snapshot.retrievedAt) <= Date.parse(previous.retrievedAt))) {
-        throw new Error("ANA snapshot clock mismatch");
-      }
+      validateAnaSnapshotUpdate(previous, snapshot, options.classification, now());
       const temporary = `${options.path}.${randomUUID()}.tmp`;
       try {
         await writeFile(temporary, JSON.stringify(snapshot), { flag: "wx", mode: 0o600 });
