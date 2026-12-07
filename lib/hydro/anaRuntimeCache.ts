@@ -14,6 +14,7 @@ import { evaluateAnaSnapshotReading, validateAnaSnapshotUpdate } from "./anaSnap
 import type { AnaSession, AnaSessionStore } from "./providers/anaAdapter.ts";
 
 const SESSION_KEY = `ana-session-${ANA_STATION_ID}`;
+const SESSION_PROBE_KEY = `ana-session-probe-${ANA_STATION_ID}`;
 const SESSION_INFO = Buffer.from("padua-floodsim-ana-session-v1", "utf8");
 const MIN_SESSION_SECRET_LENGTH = 16;
 
@@ -189,6 +190,20 @@ export function createSealedRuntimeAnaSessionStore(options?: {
         return { token: parsed.token, expiresAt: parsed.expiresAt };
       } catch {
         return null;
+      }
+    },
+
+    async ensureWritable(): Promise<void> {
+      const nonce = randomBytes(12).toString("base64url");
+      await cache.set(SESSION_PROBE_KEY, { v: 1, nonce }, {
+        ttl: 60,
+        name: `ana-session-probe-${ANA_STATION_ID}`,
+        tags: [namespace, `ana-session-probe-${ANA_STATION_ID}`],
+      });
+      const readBack = await cache.get(SESSION_PROBE_KEY) as { v?: unknown; nonce?: unknown } | null;
+      await cache.delete(SESSION_PROBE_KEY).catch(() => undefined);
+      if (!readBack || readBack.v !== 1 || readBack.nonce !== nonce) {
+        throw new Error("ANA session cache is not writable");
       }
     },
 

@@ -17,6 +17,7 @@ export interface AnaSession {
 
 export interface AnaSessionStore {
   load(): Promise<AnaSession | null>;
+  ensureWritable?(): Promise<void>;
   save(session: AnaSession): Promise<void>;
   clear(): Promise<void>;
 }
@@ -76,6 +77,7 @@ export function createAnaAdapter(options: {
     const signal = AbortSignal.timeout(TIMEOUT_MS);
     let session = await sessionStore.load();
     if (!session || session.expiresAt <= now()) {
+      await sessionStore.ensureWritable?.();
       const expiresAt = now() + TOKEN_REUSE_MS;
       const auth = await getJson(`${ANA_ENDPOINT}/OAUth/v1`, {
         Identificador: options.identifier,

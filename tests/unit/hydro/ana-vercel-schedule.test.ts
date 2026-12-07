@@ -378,3 +378,124 @@ test("cold observed schedule invocations reuse sealed session, renew before 60m,
   );
   assert.equal(authCalls, 3);
 });
+
+test("readable cache refusing writes prevents repeated ANA logins, including failure after successful probe, and recovers", async () => {
+  let tick = BASE_TIME;
+  const now = () => tick;
+  const backing = new FakeRuntimeCache(now);
+  let writeMode: "reject" | "drop" | "fail-after-probe" | "ok" = "reject";
+  let probeWrites = 0;
+
+  const flakyCache: RuntimeCache = {
+    get: (key) => backing.get(key),
+    delete: (key) => backing.delete(key),
+    expireTag: (tag) => backing.expireTag(tag),
+    async set(key, value, options) {
+      if (writeMode === "reject") {
+        throw new Error("Cache write rejected");
+      }
+      if (writeMode === "drop") {
+        return;
+      }
+      if (writeMode === "fail-after-probe") {
+        if (key.includes("ana-session-probe-")) {
+          probeWrites += 1;
+          return backing.set(key, value, options);
+        }
+        throw new Error("Cache write failed after probe");
+      }
+      return backing.set(key, value, options);
+    },
+  };
+
+  const env = {
+    VERCEL_PROJECT_ID: "prj_floodsim",
+    VERCEL_ENV: "preview",
+    FLOODSIM_ANA_CACHE_NAMESPACE: "test-write-refused-01",
+    FLOODSIM_ANA_MODE: "observed",
+    FLOODSIM_ANA_RUNTIME_CACHE: "true",
+    FLOODSIM_ENABLE_ANA_UPDATER: "true",
+    FLOODSIM_ANA_IDENTIFIER: "academic-user",
+    FLOODSIM_ANA_PASSWORD: "academic-password",
+    FLOODSIM_ANA_SESSION_SECRET: "server-only-session-secret-32bytes",
+  };
+  const metadata = {
+    scheduleId: "sched-001",
+    executionId: "exec-001",
+    name: DEFAULT_ANA_SCHEDULE_NAME,
+    namespace: "default",
+    scheduledAt: new Date(BASE_TIME),
+    source: "static" as const,
+    expression: "*/15 * * * *",
+  };
+
+  let authCalls = 0;
+  let dataCalls = 0;
+  const fetcher: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("/OAUth/v1")) {
+      authCalls += 1;
+      return new Response(
+        JSON.stringify({ status: "OK", code: 200, items: { tokenautenticacao: `tok-${authCalls}` } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    dataCalls += 1;
+    return new Response(JSON.stringify(anaPayload("00", "150")), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+
+  // 1. Readable cache rejecting writes: 3 successive cold invocations must make 0 OAuth calls
+  for (let i = 0; i < 3; i += 1) {
+    await assert.rejects(
+      runAnaScheduledCollection(metadata, { env, cache: flakyCache, now, fetcher }),
+      /Cache write rejected/,
+    );
+    tick += 15 * 60_000;
+  }
+  assert.equal(authCalls, 0);
+  assert.equal(dataCalls, 0);
+
+  // 2. Readable cache silently dropping writes: probe catches it with 0 OAuth calls
+  writeMode = "drop";
+  await assert.rejects(
+    runAnaScheduledCollection(metadata, { env, cache: flakyCache, now, fetcher }),
+    /not writable/,
+  );
+  assert.equal(authCalls, 0);
+
+  // 3. Write unavailability begins right after a successful probe
+  writeMode = "fail-after-probe";
+  await assert.rejects(
+    runAnaScheduledCollection(metadata, { env, cache: flakyCache, now, fetcher }),
+    /Cache write failed after probe/,
+  );
+  assert.equal(probeWrites, 1);
+  assert.equal(authCalls, 1);
+
+  // Subsequent cold invocations while writes remain unavailable must not re-authenticate
+  writeMode = "reject";
+  tick += 15 * 60_000;
+  await assert.rejects(
+    runAnaScheduledCollection(metadata, { env, cache: flakyCache, now, fetcher }),
+    /Cache write rejected/,
+  );
+  tick += 15 * 60_000;
+  await assert.rejects(
+    runAnaScheduledCollection(metadata, { env, cache: flakyCache, now, fetcher }),
+    /Cache write rejected/,
+  );
+  assert.equal(authCalls, 1);
+
+  // 4. Recovery: writes succeed, authenticates once, and next cold invocation reuses sealed session
+  writeMode = "ok";
+  tick += 15 * 60_000;
+  assert.equal(await runAnaScheduledCollection(metadata, { env, cache: flakyCache, now, fetcher }), "saved");
+  assert.equal(authCalls, 2);
+
+  tick += 15 * 60_000;
+  assert.equal(await runAnaScheduledCollection(metadata, { env, cache: flakyCache, now, fetcher }), "saved");
+  assert.equal(authCalls, 2);
+});
