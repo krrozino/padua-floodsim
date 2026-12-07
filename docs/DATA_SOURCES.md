@@ -393,6 +393,11 @@ A ANA também é citada pelo estudo de 2024 como responsável por viabilizar a o
 - **ANA / SNIRH HidroWebService REST (`https://www.snirh.gov.br/hidroweb/rest/api/*` e `https://www.ana.gov.br/hidrowebservice/`):** retornaram HTTP `401` (token ausente) e HTTP `503` durante a auditoria. O credenciamento oficial exige solicitação formal via `hidro@ana.gov.br` / `telemetria@ana.gov.br` (documentada em `docs/experiments/HIDROWEBSERVICE_ACCESS_REQUEST.md`).
 - **SGB / SACE (`https://sace.sgb.gov.br/bacia_pomba/`):** apresentou reset TLS no redirecionamento durante o teste e não expôs API histórica pública verificada.
 
+### Regras operacionais e regulatórias do HidroWebService (recorte acadêmico privado)
+
+- **Manual do HidroWebService (ANA, 20/02/2026, p. 5):** o `tokenautenticacao` obtido em `/EstacoesTelemetricas/OAUth/v1` tem validade de **60 minutos**; a aplicação cliente deve gerenciar ativamente o ciclo de vida do token para evitar autenticações desnecessárias e bloqueio do IP. Na candidata de preview (`Vercel Schedules`), a sessão é selada em AES-256-GCM (`FLOODSIM_ANA_SESSION_SECRET`) no Runtime Cache regional da candidata com margem de reuso de **55 minutos** (`TOKEN_REUSE_MS`), sem armazenar o bearer em texto claro e sem retry em loop em `401` ou indisponibilidade do cache.
+- **Resolução ANA nº 225, de 6 de dezembro de 2024 (arts. 22–25):** define a base nacional de dados hidrológicos (integrante do SNIRH) mantida pela ANA para recepcionar dados da Rede Hidrometeorológica Nacional (RHN), executar consistência e controle de qualidade, seguir padrões de intercâmbio, preservar e disponibilizar séries tempestivamente. O uso no painel **Rio Agora** restringe-se ao recorte acadêmico privado da estação `58790002` (Santo Antônio de Pádua II, operada com participação do SGB-CPRM conforme o estudo SGB de 2024), com atribuição explícita à `ANA HidroWebService`.
+
 ---
 
 ## 9. Referência acadêmica complementar

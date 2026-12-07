@@ -1,7 +1,11 @@
 import { handleSchedule, type ScheduleMetadata } from "@vercel/schedules";
 import type { RuntimeCache } from "@vercel/functions";
 import { ANA_UNCONFIRMED_OFFSET, isAnaOffset, type AnaSnapshot } from "./anaContract.ts";
-import { anaRuntimeCacheClassification, refreshAnaRuntimeCache } from "./anaRuntimeCache.ts";
+import {
+  anaRuntimeCacheClassification,
+  createSealedRuntimeAnaSessionStore,
+  refreshAnaRuntimeCache,
+} from "./anaRuntimeCache.ts";
 import { normalizeAnaSeries } from "./anaSeries.ts";
 import { createAnaSyntheticSnapshot } from "./anaSynthetic.ts";
 import { createAnaAdapter } from "./providers/anaAdapter.ts";
@@ -14,6 +18,7 @@ export async function runAnaScheduledCollection(
     env?: Readonly<Record<string, string | undefined>>;
     cache?: RuntimeCache;
     now?: () => number;
+    fetcher?: typeof fetch;
     collectObserved?: () => Promise<AnaSnapshot>;
   },
 ): Promise<"saved" | "skipped"> {
@@ -43,7 +48,18 @@ export async function runAnaScheduledCollection(
     if (!isAnaOffset(offset) || !identifier || !password || env.FLOODSIM_ENABLE_ANA_UPDATER !== "true") {
       throw new Error("ANA observed updater is disabled or missing configuration");
     }
-    const fetchSeries = createAnaAdapter({ identifier, password, now });
+    const sessionStore = createSealedRuntimeAnaSessionStore({
+      env,
+      cache: options?.cache,
+      now,
+    });
+    const fetchSeries = createAnaAdapter({
+      identifier,
+      password,
+      fetcher: options?.fetcher,
+      now,
+      sessionStore,
+    });
     collect = async () => normalizeAnaSeries(await fetchSeries(), new Date(now()), offset, "observed");
   }
 

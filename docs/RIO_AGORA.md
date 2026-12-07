@@ -102,5 +102,5 @@ Para o **TEST acadêmico privado** na Vercel existente (`R$ 0`), a candidata adi
   - `FLOODSIM_ANA_RUNTIME_CACHE=true`
   - `FLOODSIM_ENABLE_ANA_UPDATER=true` (apenas em `observed`)
   - `FLOODSIM_ENABLE_LIVE_INEA=false`
-  - `FLOODSIM_ANA_IDENTIFIER` e `FLOODSIM_ANA_PASSWORD` (apenas no ambiente preview protegido)
+  - `FLOODSIM_ANA_IDENTIFIER`, `FLOODSIM_ANA_PASSWORD` e `FLOODSIM_ANA_SESSION_SECRET` (segredo somente servidor >= 16 caracteres para selar a sessão OAuth em AES-256-GCM no Runtime Cache com TTL de 55 min, evitando login a cada execução de 15 min)
 - **Reversão**: desativar a agenda `ana-58790002-collect` no Preview e confirmar que deixou de executar. Restaurar o endereço do TEST ao deployment sintético anterior e remover as credenciais associadas ao Preview observado. Com o modo observado e o cache desligados, o endpoint ANA responde `503`.

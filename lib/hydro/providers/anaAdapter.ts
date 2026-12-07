@@ -10,20 +10,47 @@ const saoPauloDate = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
+export interface AnaSession {
+  token: string;
+  expiresAt: number;
+}
+
+export interface AnaSessionStore {
+  load(): Promise<AnaSession | null>;
+  save(session: AnaSession): Promise<void>;
+  clear(): Promise<void>;
+}
+
+function createMemorySessionStore(): AnaSessionStore {
+  let session: AnaSession | null = null;
+  return {
+    async load() {
+      return session;
+    },
+    async save(next) {
+      session = next;
+    },
+    async clear() {
+      session = null;
+    },
+  };
+}
+
 export function createAnaAdapter(options: {
   identifier: string;
   password: string;
   fetcher?: typeof fetch;
   now?: () => number;
+  sessionStore?: AnaSessionStore;
 }) {
   const fetcher = options.fetcher ?? fetch;
   const now = options.now ?? Date.now;
-  let session: { token: string; expiresAt: number } | null = null;
+  const sessionStore = options.sessionStore ?? createMemorySessionStore();
 
   async function getJson(url: string, headers: HeadersInit, signal: AbortSignal): Promise<unknown> {
     const response = await fetcher(url, { headers, signal, cache: "no-store", redirect: "error" });
     if (!response.ok || !response.body) {
-      if (response.status === 401) session = null;
+      if (response.status === 401) await sessionStore.clear().catch(() => undefined);
       await response.body?.cancel();
       throw new Error("ANA request unsuccessful");
     }
@@ -47,6 +74,7 @@ export function createAnaAdapter(options: {
 
   return async () => {
     const signal = AbortSignal.timeout(TIMEOUT_MS);
+    let session = await sessionStore.load();
     if (!session || session.expiresAt <= now()) {
       const expiresAt = now() + TOKEN_REUSE_MS;
       const auth = await getJson(`${ANA_ENDPOINT}/OAUth/v1`, {
@@ -58,6 +86,7 @@ export function createAnaAdapter(options: {
         throw new Error("ANA authentication contract invalid");
       }
       session = { token, expiresAt };
+      await sessionStore.save(session);
     }
     const searchDate = saoPauloDate.format(new Date(now()));
     const query = new URLSearchParams({

@@ -15,7 +15,7 @@ import {
   refreshAnaRuntimeCache,
 } from "../../../lib/hydro/anaRuntimeCache.ts";
 import { normalizeAnaSeries } from "../../../lib/hydro/anaSeries.ts";
-import { createAnaSchedulePostHandler, DEFAULT_ANA_SCHEDULE_NAME } from "../../../lib/hydro/anaScheduleCollector.ts";
+import { createAnaSchedulePostHandler, DEFAULT_ANA_SCHEDULE_NAME, runAnaScheduledCollection } from "../../../lib/hydro/anaScheduleCollector.ts";
 
 const BASE_TIME = Date.parse("2026-12-07T18:00:00.000Z");
 
@@ -261,4 +261,120 @@ test("schedule collector writes 24h TTL, respects Vercel jitter stale window, an
   // After 24h moving window expires, cache returns unavailable
   tick += ANA_WINDOW_MS;
   assert.equal((await readAnaRuntimeCache({ env, cache, now })).status, "unavailable");
+});
+
+test("cold observed schedule invocations reuse sealed session, renew before 60m, and avoid login loops on 401 or cache failure", async () => {
+  let tick = BASE_TIME;
+  const now = () => tick;
+  const cache = new FakeRuntimeCache(now);
+  const env = {
+    VERCEL_PROJECT_ID: "prj_floodsim",
+    VERCEL_ENV: "preview",
+    FLOODSIM_ANA_CACHE_NAMESPACE: "test-session-01",
+    FLOODSIM_ANA_MODE: "observed",
+    FLOODSIM_ANA_RUNTIME_CACHE: "true",
+    FLOODSIM_ENABLE_ANA_UPDATER: "true",
+    FLOODSIM_ANA_IDENTIFIER: "academic-user",
+    FLOODSIM_ANA_PASSWORD: "academic-password",
+    FLOODSIM_ANA_SESSION_SECRET: "server-only-session-secret-32bytes",
+  };
+  const metadata = {
+    scheduleId: "sched-001",
+    executionId: "exec-001",
+    name: DEFAULT_ANA_SCHEDULE_NAME,
+    namespace: "default",
+    scheduledAt: new Date(BASE_TIME),
+    source: "static" as const,
+    expression: "*/15 * * * *",
+  };
+
+  let authCalls = 0;
+  let dataCalls = 0;
+  let forceData401 = false;
+  const secretToken = "ana-bearer-token-secret-xyz";
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.includes("/OAUth/v1")) {
+      authCalls += 1;
+      return new Response(
+        JSON.stringify({ status: "OK", code: 200, items: { tokenautenticacao: `${secretToken}-${authCalls}` } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    dataCalls += 1;
+    const authHeader = new Headers(init?.headers).get("Authorization");
+    assert.ok(authHeader?.startsWith("Bearer "));
+    if (forceData401) {
+      return new Response(JSON.stringify({ message: "unauthorized" }), { status: 401 });
+    }
+    return new Response(JSON.stringify(anaPayload("00", "140")), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+
+  // Cold invocation 1: authenticates once and seals token in cache (never plaintext)
+  assert.equal(await runAnaScheduledCollection(metadata, { env, cache, now, fetcher }), "saved");
+  assert.equal(authCalls, 1);
+  assert.equal(dataCalls, 1);
+  const serializedCache = JSON.stringify([...cache.store.entries()]);
+  assert.equal(serializedCache.includes(secretToken), false);
+
+  // Cold invocation 2 at +15m: reuses sealed session without calling /OAUth/v1
+  tick = BASE_TIME + 15 * 60_000;
+  assert.equal(await runAnaScheduledCollection(metadata, { env, cache, now, fetcher }), "saved");
+  assert.equal(authCalls, 1);
+  assert.equal(dataCalls, 2);
+
+  // Cold invocation 3 at +55m (before 60m expiry): renews session with margin
+  tick = BASE_TIME + 55 * 60_000;
+  assert.equal(await runAnaScheduledCollection(metadata, { env, cache, now, fetcher }), "saved");
+  assert.equal(authCalls, 2);
+  assert.equal(dataCalls, 3);
+
+  // 401 on data endpoint clears cached session and fails without renewal loop
+  tick = BASE_TIME + 70 * 60_000;
+  forceData401 = true;
+  await assert.rejects(
+    runAnaScheduledCollection(metadata, { env, cache, now, fetcher }),
+    /ANA request unsuccessful/,
+  );
+  assert.equal(authCalls, 2);
+  assert.equal(dataCalls, 4);
+
+  // Next invocation after 401 authorizes a clean single renewal
+  forceData401 = false;
+  tick = BASE_TIME + 85 * 60_000;
+  assert.equal(await runAnaScheduledCollection(metadata, { env, cache, now, fetcher }), "saved");
+  assert.equal(authCalls, 3);
+  assert.equal(dataCalls, 5);
+
+  // Storage failure must fail closed before calling /OAUth/v1 (no login loop)
+  const brokenCache: RuntimeCache = {
+    async get() {
+      throw new Error("Runtime cache unavailable");
+    },
+    async set() {
+      throw new Error("Runtime cache unavailable");
+    },
+    async delete() {},
+    async expireTag() {},
+  };
+  await assert.rejects(
+    runAnaScheduledCollection(metadata, { env, cache: brokenCache, now, fetcher }),
+    /Runtime cache unavailable/,
+  );
+  assert.equal(authCalls, 3);
+
+  // Missing session secret fails closed before calling /OAUth/v1
+  await assert.rejects(
+    runAnaScheduledCollection(metadata, {
+      env: { ...env, FLOODSIM_ANA_SESSION_SECRET: undefined },
+      cache,
+      now,
+      fetcher,
+    }),
+    /session secret/,
+  );
+  assert.equal(authCalls, 3);
 });
