@@ -1,7 +1,7 @@
 import type {
   HistoricalStationId,
   RetrospectiveStationThreshold,
-} from "./contract.ts";
+} from "./hydrographTypes.ts";
 import { parseHistoricalUtcIso } from "./normalize.ts";
 
 export type RawHydrographPoint = {

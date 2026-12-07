@@ -20,6 +20,7 @@ import { ScenarioAreaChart } from "@/components/dashboard/ScenarioAreaChart";
 import { ScenarioComparisonCard } from "@/components/dashboard/ScenarioComparisonCard";
 import type { PublicHistory } from "@/lib/history/publicHistory";
 import { FloodHistorySection } from "@/components/history/FloodHistorySection";
+import { AnaDemoPanel } from "@/components/history/AnaDemoPanel";
 import { AnaRiverCard } from "@/components/monitoring/AnaRiverCard";
 import {
   formatFloodArea,
@@ -1180,7 +1181,7 @@ export function FloodDashboard({ history }: { history: PublicHistory }) {
 
         {/* View Histórico: Histórico hidrológico e acervo de enchentes */}
         {activeSection === "historico" && (
-          <FloodHistorySection history={history} onGoToMap={handleGoToMap} />
+          <FloodHistorySection history={history} onGoToMap={handleGoToMap} replay={<AnaDemoPanel />} />
         )}
 
         {/* View B: Monitoramento do Rio Pomba */}

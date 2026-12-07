@@ -1,21 +1,22 @@
 "use client";
 
 import { useState } from "react";
-import { AnaDemoPanel } from "./AnaDemoPanel";
 import { EventComparisonPanel } from "./EventComparisonPanel";
 import { EventDetailPanel } from "./EventDetailPanel";
 import type { PublicHistory } from "@/lib/history/publicHistory";
 
-export function FloodHistorySection({ history, onGoToMap }: {
+export function FloodHistorySection({ history, onGoToMap, replay, synthetic = false }: {
   history: PublicHistory;
-  onGoToMap: () => void;
+  onGoToMap?: () => void;
+  replay: React.ReactNode;
+  synthetic?: boolean;
 }) {
   const { events, stations } = history;
   const [year, setYear] = useState("");
   const [station, setStation] = useState("");
   const [classification, setClassification] = useState("");
   const [sort, setSort] = useState("newest_first");
-  const [eventId, setEventId] = useState("HIST-2026-02-25");
+  const [eventId, setEventId] = useState(history.defaults?.event ?? "");
   const years = [...new Set(events.map(({ start }) => start.slice(0, 4)))].sort();
   const filtered = events
     .filter((event) =>
@@ -36,12 +37,15 @@ export function FloodHistorySection({ history, onGoToMap }: {
         <header className="page-header">
           <div>
             <h2 id="history-page-title">Histórico hidrológico e acervo de enchentes</h2>
-            <p>Eventos catalogados do Rio Pomba em Santo Antônio de Pádua (RJ), com referências e ressalvas por estação.</p>
+            <p>{synthetic
+              ? "Eventos e estações fictícios para testar filtros, comparação e fichas."
+              : "Eventos catalogados do Rio Pomba em Santo Antônio de Pádua (RJ), com referências e ressalvas por estação."}</p>
           </div>
-          <button type="button" className="secondary-action-btn" onClick={onGoToMap}>Voltar ao mapa</button>
+          {onGoToMap && <button type="button" className="secondary-action-btn" onClick={onGoToMap}>Voltar ao mapa</button>}
         </header>
         <p className="official-notice-banner" role="note">
-          As réguas RHN e INEA têm referências independentes. Consulte os órgãos oficiais para alertas e orientações.
+          {synthetic ? "Demonstração com dados fictícios. Consulte os órgãos oficiais para alertas e orientações."
+            : "As réguas RHN e INEA têm referências independentes. Consulte os órgãos oficiais para alertas e orientações."}
         </p>
         <section className="card history-filters-card" aria-label="Filtros da linha do tempo histórica">
           <div className="history-filters-grid">
@@ -82,7 +86,7 @@ export function FloodHistorySection({ history, onGoToMap }: {
               setStation("");
               setClassification("");
               setSort("newest_first");
-              setEventId("HIST-2026-02-25");
+              setEventId(history.defaults?.event ?? "");
             }}>Limpar filtros</button>
           )}
         </section>
@@ -104,16 +108,16 @@ export function FloodHistorySection({ history, onGoToMap }: {
             <div className="history-detail-column"><EventDetailPanel event={selected} stations={stations} /></div>
           </div>
         ) : <p>Nenhum evento encontrado para os filtros selecionados.</p>}
-        <EventComparisonPanel events={events} stations={stations} />
-        <AnaDemoPanel />
-        <article className="card history-stations-audit-card">
+        <EventComparisonPanel {...history} />
+        {replay}
+        {stations.some(({ reference }) => reference) && <article className="card history-stations-audit-card">
           <h3>Referências institucionais das estações</h3>
           <ul>
             {stations.map(({ id, name, gauge, reference }) => (
-              <li key={id}><a className="source-link" href={reference.url}>{name}</a> · {gauge}</li>
+              reference && <li key={id}><a className="source-link" href={reference.url}>{name}</a> · {gauge}</li>
             ))}
           </ul>
-        </article>
+        </article>}
       </div>
     </section>
   );

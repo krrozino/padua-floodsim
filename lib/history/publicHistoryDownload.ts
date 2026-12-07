@@ -1,5 +1,5 @@
 import {
-  gaugeCaveat, ineaGapCaveat, january2023,
+  gaugeCaveat,
   type PublicHistoryEvent, type PublicStation,
 } from "./publicHistory.ts";
 
@@ -7,20 +7,23 @@ type DownloadStation = Pick<PublicStation, "id" | "gauge" | "reference">;
 
 function documentLines(event: PublicHistoryEvent, stations: readonly DownloadStation[]): string[] {
   const references = new Map(
-    [...stations.map(({ reference }) => reference), ...event.references]
+    [...stations.flatMap(({ reference }) => reference ? [reference] : []), ...event.references]
       .map(({ id, label, url }) => [url, { id, label, url }]),
   );
+  const gapNote = event.gapNote;
   return [
     `## ${event.id} · ${event.title}`,
     `- Período: ${event.start} a ${event.end}`,
     ...stations.map(({ id, gauge }) => `- Estação ${id} · ${gauge}`),
     `- ${gaugeCaveat}`,
-    ...(event.id === january2023 && stations.some(({ id }) => id === "INEA-213042120")
-      ? [`- ${ineaGapCaveat}`]
+    ...(gapNote && stations.some(({ id }) => id === gapNote.stationId)
+      ? [`- ${gapNote.text}`]
       : []),
     "",
-    "Referências institucionais verificadas",
-    ...Array.from(references.values(), ({ label, url }) => `- ${label} · <${url}>`),
+    ...(references.size ? [
+      "Referências institucionais verificadas",
+      ...Array.from(references.values(), ({ label, url }) => `- ${label} · <${url}>`),
+    ] : []),
     "",
   ];
 }

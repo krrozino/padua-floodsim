@@ -69,12 +69,16 @@ export function projectPublicHistory(
   const stationIds = new Set(stations.map(({ id }) => id));
   return {
     stations,
+    defaults: { event: "HIST-2026-02-25", comparison: ["HIST-2022-01-08", "HIST-2026-02-25"] },
     events: events.flatMap((event) => {
       const title = eventTitles.get(event.id);
       if (!title || !publicDate.test(event.startDateIso) || !publicDate.test(event.endDateIso)) return [];
       const classification = event.classification === "documented_urban_flood"
         ? "documented_urban_flood"
         : "elevated_hydrological_event";
+      const references = publicReferences(event, artifacts);
+      const sah = references.find(({ id }) => id === "PROV-SGB-SAH-2024");
+      const inundation = references.find(({ id }) => id === "PROV-SGB-MANCHA-2024");
       return [{
         id: event.id,
         title,
@@ -88,7 +92,16 @@ export function projectPublicHistory(
             status: publicStatus[availability] ?? "unavailable",
             hasVerifiedMeasurement: hasVerifiedStationMeasurement(event, stationId),
           })),
-        references: publicReferences(event, artifacts),
+        references,
+        ...(event.id === "HIST-2023-01-08" ? {
+          gapNote: { stationId: "INEA-213042120", text: "A fonte INEA tem uma lacuna na cheia de 08/01/2023. O pulso posterior é um evento distinto." },
+        } : {}),
+        ...(event.id === "HIST-2023-01-08" && sah && inundation ? {
+          documentaryStages: [
+            { label: "Tabela 5 do SAH-Pomba 2024 (SGB)", url: sah.url + "#page=17", stageCm: 428 },
+            { label: "Relatório da Mancha (SGB)", url: inundation.url + "#page=12", stageCm: 431 },
+          ],
+        } : {}),
       }];
     }),
   };

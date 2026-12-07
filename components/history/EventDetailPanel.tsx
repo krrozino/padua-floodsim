@@ -1,5 +1,5 @@
 import {
-  gaugeCaveat, historyStatusLabels, ineaGapCaveat, january2023,
+  gaugeCaveat, historyStatusLabels,
   type PublicHistoryEvent, type PublicStation,
 } from "@/lib/history/publicHistory";
 import { downloadHistoryMarkdown, formatPublicEventSheet } from "@/lib/history/publicHistoryDownload";
@@ -8,21 +8,19 @@ export function EventDetailPanel({ event, stations }: {
   event: PublicHistoryEvent;
   stations: readonly PublicStation[];
 }) {
-  const isJanuaryFlood = event.id === january2023;
-  const sah = event.references.find(({ id }) => id === "PROV-SGB-SAH-2024");
-  const inundation = event.references.find(({ id }) => id === "PROV-SGB-MANCHA-2024");
   return (
     <article className="card history-detail-panel">
       <h3>{event.title}</h3>
       <p><code>{event.id}</code> · {event.start} a {event.end}</p>
-      {isJanuaryFlood && sah && inundation && (
+      {event.documentaryStages && (
         <p>
-          Na régua RHN 58790002, a <a className="source-link" href={sah.url + "#page=17"}>Tabela 5 do SAH-Pomba 2024 (SGB)</a>{" "}
-          registra 428 cm. O <a className="source-link" href={inundation.url + "#page=12"}>Relatório da Mancha (SGB)</a>{" "}
-          registra 431 cm para a cheia de 08/01/2023.
+          Divergência documental na régua RHN 58790002.
+          {event.documentaryStages.map(({ label, url, stageCm }) => (
+            <span key={url}> <a className="source-link" href={url}>{label}</a> registra {stageCm} cm.</span>
+          ))}
         </p>
       )}
-      {isJanuaryFlood && <p>{ineaGapCaveat}</p>}
+      {event.gapNote && <p>{event.gapNote.text}</p>}
       <div className="table-scroll">
         <table className="stages-table" aria-label="Cobertura e qualidade por estação">
           <thead><tr><th>Estação e régua</th><th>Cobertura</th><th>Qualidade e lacunas</th></tr></thead>

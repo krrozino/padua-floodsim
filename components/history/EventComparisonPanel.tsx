@@ -2,10 +2,10 @@ import { useState } from "react";
 import { gaugeCaveat, historyStatusLabels, type PublicHistory } from "@/lib/history/publicHistory";
 import { downloadHistoryMarkdown, formatPublicComparison } from "@/lib/history/publicHistoryDownload";
 
-export function EventComparisonPanel({ events, stations }: PublicHistory) {
-  const [stationId, setStationId] = useState("RHN-58790002");
-  const [eventAId, setEventAId] = useState("HIST-2022-01-08");
-  const [eventBId, setEventBId] = useState("HIST-2026-02-25");
+export function EventComparisonPanel({ events, stations, defaults }: PublicHistory) {
+  const [stationId, setStationId] = useState(stations[0]?.id ?? "");
+  const [eventAId, setEventAId] = useState(defaults?.comparison[0] ?? events[0]?.id ?? "");
+  const [eventBId, setEventBId] = useState(defaults?.comparison[1] ?? events[1]?.id ?? "");
   const station = stations.find(({ id }) => id === stationId);
   const eventA = events.find(({ id }) => id === eventAId);
   const eventB = events.find(({ id }) => id === eventBId);
