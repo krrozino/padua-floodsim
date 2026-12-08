@@ -5,6 +5,7 @@ const TEST_VIEWPORTS = [
   { name: "mobile-360x640", width: 360, height: 640 },
   { name: "mobile-390x844", width: 390, height: 844 },
   { name: "tablet-768x1024", width: 768, height: 1024 },
+  { name: "mobile-landscape-844x390", width: 844, height: 390 },
   { name: "tablet-landscape-1024x768", width: 1024, height: 768 },
   { name: "desktop-1280x720", width: 1280, height: 720 },
   { name: "desktop-1440x900", width: 1440, height: 900 },
@@ -132,4 +133,88 @@ test("timeline do Histórico mantém acessibilidade, seleção, filtros, ordena�
   const jsonDownload = await jsonDownloadPromise;
   expect(jsonDownload.suggestedFilename()).toMatch(/^procedencia-HIST-.*\.metadata\.json$/);
   JSON.parse(await readFile(await jsonDownload.path(), "utf8"));
+});
+
+test("Histórico 2.0 exibe indicadores dinâmicos, busca local, estado vazio e omite controles locais sem 503 no ambiente público", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const localSeriesCalls: string[] = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/api/history/local-series")) {
+      localSeriesCalls.push(req.url());
+    }
+  });
+  await page.route("**/api/sgb/flood?*", (route) =>
+    route.fulfill({ json: syntheticSgbPayload(425) }),
+  );
+  await page.goto("/#historico", { waitUntil: "domcontentloaded" });
+
+  // Dynamic KPIs derived from public catalog (13, 6, 7, 2012–2026)
+  const kpiSection = page.getByRole("region", { name: "Indicadores do catálogo histórico" });
+  const kpiCards = kpiSection.locator(".history-kpi-card");
+  await expect(kpiCards).toHaveCount(4);
+  await expect(kpiCards.nth(0)).toContainText("13");
+  await expect(kpiCards.nth(1)).toContainText("6");
+  await expect(kpiCards.nth(2)).toContainText("7");
+  await expect(kpiCards.nth(3)).toContainText("2012–2026");
+  await expect(kpiSection).toContainText("não a totalidade das enchentes");
+
+  // Cards distinguish classification with text labels and Portuguese dates
+  const urbanCard = page.locator(".history-event-card", { hasText: "HIST-2023-01-08" });
+  await expect(urbanCard).toContainText("Inundação urbana documentada");
+  await expect(urbanCard).toContainText("31 de dez. de 2022 a 16 de jan. de 2023");
+
+  const hydroCard = page.locator(".history-event-card", { hasText: "HIST-2026-03-21" });
+  await expect(hydroCard).toContainText("Evento hidrológico elevado");
+  await expect(hydroCard).toContainText("21 a 23 de mar. de 2026");
+
+  // Public hosted capability gate: local series button is NOT in DOM and triggers no 503
+  const detail = page.locator(".history-detail-panel");
+  await expect(detail.getByRole("button", { name: /Carregar série local autorizada/i })).toHaveCount(0);
+  await expect(detail).toContainText("Consulta ao acervo local indisponível aqui");
+  expect(localSeriesCalls).toEqual([]);
+
+  // Local search on public fields + active filter pills + empty state
+  const searchInput = page.locator("#history-filter-search");
+  await searchInput.fill("2012");
+  await expect(page.locator(".history-event-card")).toHaveCount(1);
+  await expect(page.locator(".history-event-card").first()).toContainText("HIST-2012-01-04");
+  await expect(page.getByRole("list", { name: "Filtros ativos" })).toContainText('Busca: "2012"');
+
+  await searchInput.fill("termo-inexistente-xyz");
+  await expect(page.locator(".history-event-card")).toHaveCount(0);
+  await expect(page.getByText("Nenhum evento encontrado para os filtros selecionados.")).toBeVisible();
+  await page.locator(".history-empty-state").getByRole("button", { name: "Limpar filtros" }).click();
+  await expect(page.locator(".history-event-card")).toHaveCount(13);
+});
+
+test("Histórico 2.0 facilita acesso à ficha e retorno à lista no mobile preservando filtros", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/sgb/flood?*", (route) =>
+    route.fulfill({ json: syntheticSgbPayload(425) }),
+  );
+  await page.goto("/#historico", { waitUntil: "domcontentloaded" });
+
+  // Apply filter and select an event
+  await page.locator("#history-filter-class").selectOption("documented_urban_flood");
+  await expect(page.locator(".history-event-card")).toHaveCount(6);
+  const card2023 = page.locator(".history-event-card", { hasText: "HIST-2023-01-08" });
+  await card2023.click();
+  await expect(card2023).toHaveAttribute("aria-pressed", "true");
+
+  // Jump to detail panel via inline mobile action right under the selected card
+  const inlineOpenBtn = page.getByRole("button", { name: /Abrir ficha selecionada/ });
+  await expect(inlineOpenBtn).toBeVisible();
+  await inlineOpenBtn.click();
+  const detailHeading = page.locator("#history-detail-event-title");
+  await expect(detailHeading).toBeFocused();
+  await expect(detailHeading).toContainText("Enchente urbana de 8 de janeiro de 2023");
+
+  // Return to timeline preserving filter & selection
+  const returnBtn = page.getByRole("button", { name: /Voltar à lista/ });
+  await expect(returnBtn).toBeVisible();
+  await returnBtn.click();
+  await expect(card2023).toBeFocused();
+  await expect(page.locator("#history-filter-class")).toHaveValue("documented_urban_flood");
+  await expect(page.locator(".history-event-card")).toHaveCount(6);
+  await expect(page.getByRole("button", { name: /Ir para a ficha/ })).toBeVisible();
 });

@@ -151,8 +151,31 @@ export function HistoricalHydrographViewer({
 
   const cursorX = toX(replay.cursorEpochMs);
 
+  const isSyntheticReplay = resolvedProvenance.classification === "synthetic";
+
   return (
-    <div className="hydrograph-viewer">
+    <div
+      className="hydrograph-viewer"
+      data-series-classification={resolvedProvenance.classification}
+    >
+      <div
+        className={`hydrograph-origin-banner ${
+          isSyntheticReplay ? "is-synthetic" : "is-local-authorized"
+        }`}
+        role="note"
+      >
+        <span className="hydrograph-origin-pill">
+          {isSyntheticReplay
+            ? "Replay sintético · dados fictícios"
+            : "Série histórica local autorizada"}
+        </span>
+        <span>
+          {isSyntheticReplay
+            ? "Esta reprodução utiliza uma série sintética de validação e não representa medição real."
+            : `Série processada do acervo local (${resolvedProvenance.stationId}) · crosswalkValidated: false.`}
+        </span>
+      </div>
+
       <div className="hydrograph-summary-row">
         <div>
           <span>Pico no recorte</span>
@@ -451,6 +474,11 @@ export function HistoricalHydrographViewer({
           </div>
         )}
 
+        <p className="hydrograph-export-hint">
+          Exportações autorizadas do recorte ativo ({isSyntheticReplay ? "série sintética" : "série local"}):
+          Markdown (resumo legível), CSV (tabela com cabeçalho de procedência),
+          JSON (série e lacunas) ou Metadados (somente resumo de qualidade).
+        </p>
         <div className="hydrograph-replay-buttons" aria-label="Exportar série autorizada">
           <button
             type="button"

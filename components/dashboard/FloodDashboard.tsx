@@ -262,7 +262,13 @@ function MapLegend({
   );
 }
 
-export function FloodDashboard({ history }: { history: PublicHistory }) {
+export function FloodDashboard({
+  history,
+  localSeriesAvailable = false,
+}: {
+  history: PublicHistory;
+  localSeriesAvailable?: boolean;
+}) {
   const activeSection = useSyncExternalStore(
     subscribeToSection,
     getActiveSection,
@@ -1185,6 +1191,7 @@ export function FloodDashboard({ history }: { history: PublicHistory }) {
           <FloodHistorySection
             history={history}
             onGoToMap={handleGoToMap}
+            localSeriesAvailable={localSeriesAvailable}
             replay={<AnaDemoPanel />}
             privateArchive={<PrivateIneaHistory />}
           />

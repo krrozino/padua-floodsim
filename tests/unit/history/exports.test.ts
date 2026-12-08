@@ -256,7 +256,10 @@ describe("Local historical loader, gated API route, and academic-test isolation"
       "lib/hydro/anaSeries.ts",
       "lib/history/hydrographCore.ts",
       "lib/history/exportFormats.ts",
+      "lib/history/publicHistory.ts",
       "lib/history/publicHistoryDownload.ts",
+      "components/history/FloodHistorySection.tsx",
+      "components/history/EventComparisonPanel.tsx",
       "components/history/EventDetailPanel.tsx",
       "components/history/HistoricalHydrographViewer.tsx",
     ]) {
