@@ -6,6 +6,14 @@ const isHostedVercelBuild = Boolean(
 );
 
 const nextConfig: NextConfig = {
+  turbopack: isHostedVercelBuild
+    ? {
+        resolveAlias: {
+          "@/lib/history/localHistoricalLoader":
+            "./lib/history/localHistoricalLoaderHostedStub.ts",
+        },
+      }
+    : {},
   webpack: (config, { webpack }) => {
     if (isHostedVercelBuild) {
       const stubPath = path.resolve(
