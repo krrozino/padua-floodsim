@@ -49,7 +49,7 @@ test("Rio Agora reads a private file and polls independently of the synthetic wr
     await expect(card.getByRole("status")).toHaveText("Desatualizado");
 
     const writers = await Promise.all([update(), update()]);
-    expect(writers.map(({ stdout }) => stdout.trim().split(" ").at(-1)).sort()).toEqual(["saved", "skipped"]);
+    expect(writers.map(({ stdout }) => stdout.trim().split(" ").at(-1)).sort((a = "", b = "") => a.localeCompare(b))).toEqual(["saved", "skipped"]);
     const saved = await readFile(path, "utf8");
     const response = await request.get(stationEndpoint);
     expect(response.status()).toBe(200);

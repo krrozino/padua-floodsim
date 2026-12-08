@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { defineConfig } from "@playwright/test";
 
 const scratch = resolve("D:/programations/_tmp/floodsim");
-if (resolve(process.env.TEMP ?? "").toLowerCase() !== scratch.toLowerCase()) {
+if (resolve(process.env.NUGET_SCRATCH ?? "").toLowerCase() !== join(scratch, "nuget").toLowerCase()) {
   throw new Error("Load Usar-Programations.ps1 -Project floodsim before running the private pilot.");
 }
 

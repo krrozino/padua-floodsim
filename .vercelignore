@@ -29,6 +29,7 @@ atual.json
 
 # Local-only CLI collector, academic-test harness, Python research & test suites
 scripts/run-ana-snapshot.ts
+scripts/run-private-inea-history.mjs
 scripts/build-academic-test.mjs
 scripts/verify-academic-test.mjs
 scripts/research/**

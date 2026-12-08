@@ -192,15 +192,34 @@ def read_sheet(book, path, year, station, shared, reports):
         raise ValueError(f"Aba {year} sem cabeçalho contratado")
 
 
+def resolve_cli_path(raw_path: Path, allowed_root: str) -> Path:
+    base_dir = os.path.realpath(allowed_root)
+    prefix = base_dir if base_dir.endswith(os.sep) else base_dir + os.sep
+    resolved = os.path.realpath(raw_path)
+    if resolved != base_dir and not resolved.startswith(prefix):
+        raise ValueError("Caminho fora do diretório privado permitido (FLOODSIM_PRIVATE_INEA_DIR)")
+    return Path(resolved)
+
+
 def import_history(source, destination, station, expected_sha256, synthetic=False):
     name, flu, rain = STATIONS[station]
     if source.suffix.lower() != ".xlsx" or (not synthetic and source.name != name):
         raise ValueError("Nome do arquivo não corresponde à estação declarada")
+    if destination.suffix.lower() != ".sqlite" or not re.fullmatch(
+        r"[A-Za-z0-9._ -]+\.sqlite", destination.name, flags=re.IGNORECASE
+    ):
+        raise ValueError("Destino deve ser um arquivo .sqlite válido")
     if source.stat().st_size > 128 * 1024 * 1024:
         raise ValueError("XLSX acima do limite")
     if any((directory / ".git").exists()
            for path in (source, destination) for directory in path.resolve().parents):
         raise ValueError("Use caminho privado fora da worktree")
+    dest_dir = os.path.realpath(destination.parent)
+    dest_prefix = dest_dir if dest_dir.endswith(os.sep) else dest_dir + os.sep
+    dest_real = os.path.realpath(os.path.join(dest_dir, destination.name))
+    if not dest_real.startswith(dest_prefix):
+        raise ValueError("Destino inválido fora do diretório pai")
+    destination = Path(dest_real)
     if destination.exists():
         raise FileExistsError(destination)
     reports = {}
@@ -209,7 +228,7 @@ def import_history(source, destination, station, expected_sha256, synthetic=Fals
         if digest != expected_sha256.lower():
             raise ValueError("SHA-256 diferente do declarado")
         workbook_stream.seek(0)
-        with NamedTemporaryFile(dir=destination.parent, suffix=".sqlite", delete=False) as temporary:
+        with NamedTemporaryFile(dir=dest_dir, suffix=".sqlite", delete=False) as temporary:
             scratch = Path(temporary.name)
         try:
             database = sqlite3.connect(scratch)
@@ -289,8 +308,11 @@ def main():
     parser.add_argument("--station", required=True, choices=STATIONS)
     parser.add_argument("--sha256", required=True)
     args = parser.parse_args()
-    import_history(args.input, args.output, args.station, args.sha256)
-    database = sqlite3.connect(args.output.resolve().as_uri() + "?mode=ro", uri=True)
+    allowed_root = os.environ.get("FLOODSIM_PRIVATE_INEA_DIR") or os.getcwd()
+    safe_input = resolve_cli_path(args.input, allowed_root)
+    safe_output = resolve_cli_path(args.output, allowed_root)
+    import_history(safe_input, safe_output, args.station, args.sha256)
+    database = sqlite3.connect(safe_output.as_uri() + "?mode=ro", uri=True)
     try:
         database.row_factory = sqlite3.Row
         print(json.dumps(audit(database), indent=2, sort_keys=True))

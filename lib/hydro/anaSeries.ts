@@ -187,7 +187,7 @@ function extractRainfallFromRow(row: Record<string, unknown>): ParsedAnaRainfall
     rainMm,
     windowMinutes,
     coverageKnown,
-    qualityFlags: Array.from(new Set(flags)).sort(),
+    qualityFlags: Array.from(new Set(flags)).sort((a, b) => a.localeCompare(b)),
     conflicting: flags.includes("conflicting_rainfall"),
   };
 }
@@ -430,7 +430,7 @@ export function normalizeAnaSeries(
         if (rainConflict) {
           flagSet.add("conflicting_rainfall");
         }
-        const combinedFlags = Array.from(flagSet).sort();
+        const combinedFlags = Array.from(flagSet).sort((a, b) => a.localeCompare(b));
         const validated = validateRainfallRecord({
           rainMm: resolvedRainMm,
           windowMinutes: resolvedWindowMinutes,
@@ -438,7 +438,9 @@ export function normalizeAnaSeries(
           qualityFlags: combinedFlags,
           conflicting: rainConflict,
         });
-        const sortedQualityFlags = [...validated.qualityFlags].sort();
+        const sortedQualityFlags = [...validated.qualityFlags].sort((a, b) =>
+          a.localeCompare(b),
+        );
         latestRainfall = {
           rainMm: validated.rainMm,
           windowMinutes: validated.windowMinutes,

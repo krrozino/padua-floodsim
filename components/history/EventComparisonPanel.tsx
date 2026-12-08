@@ -41,7 +41,7 @@ export function EventComparisonPanel({ events, stations, defaults }: PublicHisto
             <li>{eventB.title} · {historyStatusLabels[statusB]}</li>
           </ul>
           <button type="button" className="secondary-action-btn" onClick={() => {
-            const ids = [eventA.id, eventB.id].sort().join("-");
+            const ids = [eventA.id, eventB.id].sort((a, b) => a.localeCompare(b)).join("-");
             downloadHistoryMarkdown(`comparacao-historica-${station.id}-${ids}.md`, formatPublicComparison(eventA, eventB, station));
           }}>
             Baixar comparação documental (Markdown)

@@ -18,7 +18,7 @@ export function FloodHistorySection({ history, onGoToMap, replay, privateArchive
   const [classification, setClassification] = useState("");
   const [sort, setSort] = useState("newest_first");
   const [eventId, setEventId] = useState(history.defaults?.event ?? "");
-  const years = [...new Set(events.map(({ start }) => start.slice(0, 4)))].sort();
+  const years = [...new Set(events.map(({ start }) => start.slice(0, 4)))].sort((a, b) => a.localeCompare(b));
   const filtered = events
     .filter((event) =>
       (!year || event.start.slice(0, 4) === year) &&

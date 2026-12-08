@@ -45,8 +45,8 @@ for (const { path, sha256 } of manifest) {
   assert.doesNotMatch(bytes.toString("utf8"), forbidden, path);
 }
 if (action === "--source") {
-  const actual = files(root).map(path => relative(root, path).split(sep).join("/")).sort();
-  const expected = [...manifest.map(({ path }) => path), "academic-inputs.json"].sort();
+  const actual = files(root).map(path => relative(root, path).split(sep).join("/")).sort((a, b) => a.localeCompare(b));
+  const expected = [...manifest.map(({ path }) => path), "academic-inputs.json"].sort((a, b) => a.localeCompare(b));
   assert.deepEqual(actual, expected);
   console.log(JSON.stringify({ sourceInputs: manifest.length }));
   process.exit(0);

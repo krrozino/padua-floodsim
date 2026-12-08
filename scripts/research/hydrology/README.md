@@ -116,6 +116,7 @@ Use apenas a cópia oficial obtida e verificada, em uma pasta privada fora do Gi
 
 ```powershell
 & 'D:/programations/_operacoes/armazenamento/Usar-Programations.ps1' -Project floodsim
+$env:FLOODSIM_PRIVATE_INEA_DIR = 'D:/caminho-privado'
 python -m scripts.research.hydrology.import_inea_history "D:/caminho-privado/Ponte Paraoquena.xlsx" "D:/caminho-privado/ponte.sqlite" --station INEA-BE7176FE --sha256 DIGEST_CONFERIDO
 python -m unittest tests.research.test_inea_history_import -v
 ```

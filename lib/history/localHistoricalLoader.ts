@@ -418,9 +418,16 @@ export async function loadLocalHistoricalSeries(
   const isHostedServerless = Boolean(
     process.env.VERCEL?.trim() || process.env.VERCEL_ENV?.trim(),
   );
+  if (isHostedServerless) {
+    return unavailableResult(
+      eventId,
+      stationId,
+      "blocked_local_data",
+      "BLOCKED_LOCAL_DATA: leitura de séries históricas em diretório local está desativada no ambiente serverless hospedado.",
+    );
+  }
   const localDataDir =
-    options.localDataDir ??
-    (isHostedServerless ? undefined : process.env.FLOODSIM_LOCAL_HYDRO_DATA_DIR);
+    options.localDataDir ?? process.env.FLOODSIM_LOCAL_HYDRO_DATA_DIR;
   if (!localDataDir || localDataDir.trim().length === 0) {
     return unavailableResult(
       eventId,
@@ -589,9 +596,17 @@ export async function loadAlignedHourlyWindow(options: {
   const isHostedServerless = Boolean(
     process.env.VERCEL?.trim() || process.env.VERCEL_ENV?.trim(),
   );
+  if (isHostedServerless) {
+    return {
+      status: "unavailable",
+      reasonCode: "blocked_local_data",
+      message:
+        "BLOCKED_LOCAL_DATA: leitura de séries históricas em diretório local está desativada no ambiente serverless hospedado.",
+      crosswalkValidated: false,
+    };
+  }
   const localDataDir =
-    options.localDataDir ??
-    (isHostedServerless ? undefined : process.env.FLOODSIM_LOCAL_HYDRO_DATA_DIR);
+    options.localDataDir ?? process.env.FLOODSIM_LOCAL_HYDRO_DATA_DIR;
   if (!localDataDir || localDataDir.trim().length === 0) {
     return {
       status: "unavailable",
