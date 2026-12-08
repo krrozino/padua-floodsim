@@ -1,0 +1,26 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "outputDirectory": ".next",
+  "git": {
+    "deploymentEnabled": false
+  },
+  "functions": {
+    "app/api/internal/ana-collect/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ],
+      "maxDuration": 15
+    }
+  },
+  "schedules": {
+    "ana-58790002-collect": {
+      "schedule": "*/15 * * * *",
+      "timezone": "UTC",
+      "jitter": 15,
+      "function": "api/internal/ana-collect"
+    }
+  }
+}

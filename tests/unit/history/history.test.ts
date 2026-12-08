@@ -211,8 +211,8 @@ describe("R02-E Historical flood catalog, manifest reconciliation, and provenanc
     assert.equal(decree.sha256, null);
     assert.equal(source.sha256, null);
     assert.equal(source.sizeBytes, null);
-    assert.equal(source.accessStatus, "blocked_direct_access");
-    assert.match(source.verificationNote ?? "", /Antigravity/);
+    assert.equal(source.accessStatus, "verified_public");
+    assert.match(source.verificationNote ?? "", /Antigravity.*HTTP 403.*HTTP 200/);
     assert.equal(event.stationObservations.find((obs) => obs.stationId === "RHN-58790002")?.peakStageCm, 398.5);
     assert.equal(resolveHistoricalMapAssociation(event).status, "blocked");
   });
@@ -767,6 +767,29 @@ describe("R02-E Hydrograph and replay engine (Section 6)", () => {
     );
     assert.equal(sliced.status, "ready");
     assert.equal(sliced.points.length, 2);
+  });
+
+  it("resolves same-timestamp conflicts deterministically regardless of input order in prepareHistoricalHydrograph", () => {
+    const rawPoints = [
+      { timestampUtc: "2026-02-28T17:00:00Z", stageCm: 390 },
+      { timestampUtc: "2026-02-28T17:15:00Z", stageCm: 400 },
+      { timestampUtc: "2026-02-28T17:15:00Z", stageCm: 415 },
+      { timestampUtc: "2026-02-28T17:30:00Z", stageCm: 405 },
+    ];
+    const forward = prepareHistoricalHydrograph({
+      stationId: "RHN-58790002",
+      seriesAvailability: "available_authorized",
+      rawPoints,
+    });
+    const reversed = prepareHistoricalHydrograph({
+      stationId: "RHN-58790002",
+      seriesAvailability: "available_authorized",
+      rawPoints: [...rawPoints].reverse(),
+    });
+    assert.deepEqual(forward, reversed);
+    assert.equal(forward.status, "ready");
+    assert.equal(forward.unresolvedConflictCount, 1);
+    assert.equal(forward.segments.length, 2);
   });
 });
 

@@ -31,3 +31,16 @@ __pycache__/
 /test-results/
 /playwright-report/
 .vercel
+
+# Nested worktrees and local collector runtime artifacts
+.worktrees/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+ana-session*.json
+ana-session.key
+collector.pid
+collector.stop
+*.lock
+atual.json

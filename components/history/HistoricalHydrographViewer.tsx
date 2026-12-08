@@ -2,6 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  exportHydrographSeries,
+  type ExportFormat,
+  type ExportProvenanceInput,
+} from "@/lib/history/exportFormats";
+import {
   ALLOWED_REPLAY_SPEEDS,
   createInitialReplayState,
   seekHydrographReplay,
@@ -9,7 +14,8 @@ import {
   stepHydrographReplay,
   type PreparedHydrographResult,
   type ReplaySpeedMultiplier,
-} from "@/lib/history/hydrograph";
+} from "@/lib/history/hydrographCore";
+import { downloadExportFile } from "@/lib/history/publicHistoryDownload";
 
 type ReadyHydrograph = Extract<PreparedHydrographResult, { status: "ready" }>;
 
@@ -31,13 +37,22 @@ function formatUtcMinus3(epochMs: number): string {
 
 export function HistoricalHydrographViewer({
   hydrograph,
+  exportProvenance,
 }: Readonly<{
   hydrograph: ReadyHydrograph;
+  exportProvenance?: ExportProvenanceInput;
 }>) {
   const [rangeStartIdx, setRangeStartIdx] = useState(0);
   const [rangeEndIdx, setRangeEndIdx] = useState(
     Math.max(1, hydrograph.points.length - 1),
   );
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRangeStartIdx(0);
+    setRangeEndIdx(Math.max(1, hydrograph.points.length - 1));
+    setExportMessage(null);
+  }, [hydrograph]);
 
   const activeHydrograph: ReadyHydrograph = useMemo(() => {
     const startPt = hydrograph.points[rangeStartIdx] ?? hydrograph.points[0];
@@ -69,6 +84,39 @@ export function HistoricalHydrographViewer({
     }, 450);
     return () => window.clearInterval(timer);
   }, [replay.isPlaying, activeHydrograph]);
+
+  const resolvedProvenance: ExportProvenanceInput = useMemo(
+    () =>
+      exportProvenance ?? {
+        datasetId: `synthetic-${activeHydrograph.stationId.toLowerCase()}`,
+        title: activeHydrograph.stationName,
+        stationId: activeHydrograph.stationId,
+        stationName: activeHydrograph.stationName,
+        source: "Série sintética para validação de replay",
+        classification: "synthetic",
+        authorizationStatus: "synthetic",
+        unit: activeHydrograph.nativeStageUnit,
+        timezone: "UTC",
+        sourceOffset: "UTC",
+        crosswalkValidated: false,
+        datumContinuityVerified: false,
+      },
+    [exportProvenance, activeHydrograph],
+  );
+
+  function handleExport(format: ExportFormat) {
+    const result = exportHydrographSeries(
+      activeHydrograph,
+      resolvedProvenance,
+      format,
+    );
+    if (result.status === "blocked") {
+      setExportMessage(result.message);
+      return;
+    }
+    setExportMessage(null);
+    downloadExportFile(result.filename, result.content, result.mimeType);
+  }
 
   const width = 680;
   const height = 230;
@@ -131,6 +179,13 @@ export function HistoricalHydrographViewer({
           <strong>{activeHydrograph.gaps.length}</strong>
           <small>Sem interpolação linear</small>
         </div>
+        {activeHydrograph.unresolvedConflictCount > 0 && (
+          <div>
+            <span>Conflitos não resolvidos</span>
+            <strong>{activeHydrograph.unresolvedConflictCount}</strong>
+            <small>Excluídos da curva</small>
+          </div>
+        )}
         {activeHydrograph.hasCompatibleRainfall &&
           activeHydrograph.totalRainMm !== null && (
             <div>
@@ -164,6 +219,35 @@ export function HistoricalHydrographViewer({
             />
           );
         })}
+
+        {/* Unresolved conflict markers (never interpolated or resolved arbitrarily) */}
+        {activeHydrograph.conflicts
+          .filter(
+            (conflict) =>
+              conflict.epochMs >= activeHydrograph.startEpochMs &&
+              conflict.epochMs <= activeHydrograph.endEpochMs,
+          )
+          .map((conflict) => {
+            const cx = toX(conflict.epochMs);
+            return (
+              <g key={`conflict-${conflict.timestampUtc}`}>
+                <line
+                  x1={cx}
+                  x2={cx}
+                  y1={padTop}
+                  y2={padTop + plotH}
+                  stroke="#dc2626"
+                  strokeDasharray="3 3"
+                  strokeWidth={1.4}
+                />
+                <circle cx={cx} cy={padTop + 8} r={4} fill="#dc2626">
+                  <title>
+                    {`Conflito em ${formatUtcMinus3(conflict.epochMs)} (${conflict.candidates.length} registros divergentes)`}
+                  </title>
+                </circle>
+              </g>
+            );
+          })}
 
         {/* Analytical reference lines for this station */}
         {activeHydrograph.retrospectiveThresholds.map((th) => {
@@ -232,6 +316,28 @@ export function HistoricalHydrographViewer({
           strokeWidth={1.6}
         />
       </svg>
+
+      {activeHydrograph.unresolvedConflictCount > 0 && (
+        <div className="history-obs-note" role="status">
+          <strong>
+            Conflitos de timestamp não resolvidos ({activeHydrograph.unresolvedConflictCount})
+          </strong>
+          <ul>
+            {activeHydrograph.conflicts.map((conflict) => (
+              <li key={conflict.timestampUtc}>
+                <code>{conflict.timestampUtc}</code>:{" "}
+                {conflict.candidates
+                  .map(
+                    (c) =>
+                      `${c.stageCm === null ? "ausente" : formatStageAxis(c.stageCm, activeHydrograph.nativeStageUnit)} (${c.qualityFlag})`,
+                  )
+                  .join(" vs. ")}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {activeHydrograph.retrospectiveThresholds.length > 0 && (
         <div className="history-obs-note">
           <strong>Limiares analíticos retrospectivos da estação</strong>
@@ -298,9 +404,11 @@ export function HistoricalHydrographViewer({
         />
 
         <p className="hydrograph-cursor-readout" role="status" aria-live="polite">
-          {replay.isInsideGap || !replay.activePoint
-            ? `Instante ${formatUtcMinus3(replay.cursorEpochMs)}: LACUNA TELEMÉTRICA (nenhuma medição interpolada).`
-            : `Instante ${formatUtcMinus3(replay.activePoint.epochMs)}: nível ${formatStageAxis(replay.activePoint.stageCm, activeHydrograph.nativeStageUnit)}.`}
+          {replay.activeConflict
+            ? `Instante ${formatUtcMinus3(replay.activeConflict.epochMs)}: CONFLITO NÃO RESOLVIDO (${replay.activeConflict.candidates.length} registros divergentes, sem interpolação).`
+            : replay.isInsideGap || !replay.activePoint
+              ? `Instante ${formatUtcMinus3(replay.cursorEpochMs)}: LACUNA TELEMÉTRICA (nenhuma medição interpolada).`
+              : `Instante ${formatUtcMinus3(replay.activePoint.epochMs)}: nível ${formatStageAxis(replay.activePoint.stageCm, activeHydrograph.nativeStageUnit)}.`}
         </p>
 
         {hydrograph.points.length > 3 && (
@@ -342,6 +450,38 @@ export function HistoricalHydrographViewer({
             </select>
           </div>
         )}
+
+        <div className="hydrograph-replay-buttons" aria-label="Exportar série autorizada">
+          <button
+            type="button"
+            className="stage-chip"
+            onClick={() => handleExport("markdown")}
+          >
+            Exportar Markdown
+          </button>
+          <button
+            type="button"
+            className="stage-chip"
+            onClick={() => handleExport("csv")}
+          >
+            Exportar CSV
+          </button>
+          <button
+            type="button"
+            className="stage-chip"
+            onClick={() => handleExport("json")}
+          >
+            Exportar JSON
+          </button>
+          <button
+            type="button"
+            className="stage-chip"
+            onClick={() => handleExport("metadata")}
+          >
+            Exportar metadados
+          </button>
+        </div>
+        {exportMessage && <p role="alert">{exportMessage}</p>}
       </div>
     </div>
   );

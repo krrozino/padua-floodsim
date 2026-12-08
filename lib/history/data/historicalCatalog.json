@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "2026.11.28-r02e.4",
+  "catalogVersion": "2026.12.06-r02e.5",
   "stations": [
     {
       "id": "RHN-58790002",
@@ -295,8 +295,8 @@
       "sizeBytes": null,
       "versionOrDate": "25/01/2020 (data do ato)",
       "informationClass": "official_reference",
-      "accessStatus": "blocked_direct_access",
-      "verificationNote": "Art. 1º, p. 1, segundo a revisão independente do Antigravity registrada na PR #62. Acesso direto bloqueado na Cloud (HTTP 403).",
+      "accessStatus": "verified_public",
+      "verificationNote": "Art. 1º, p. 1, segundo a revisão independente do Antigravity registrada na PR #62. Acesso direto bloqueado na Cloud (HTTP 403) na rodada anterior. Em 06/12/2026, a coordenação conferiu a identificação do decreto e a resposta direta HTTP 200 com tipo PDF no portal municipal, conforme parecer da issue #52 (comentário 7461121516).",
       "usageAndRedistribution": "Ato normativo público municipal, referenciado por link institucional."
     },
     {
@@ -506,8 +506,8 @@
           "rainStationLabel": "ANA PLU 2141094 / INEA 213042120",
           "rainWindowNote": "Planilha de 2012 contém 2.976 registros de chuva no mês, sujeitos a reprocessamento local autorizado (BLOCKED_LOCAL_DATA).",
           "thresholdDurations": [],
-          "coveragePct": 100,
-          "qualitySummary": "Cobertura integral na janela de 02–06/01/2012 (decorrente de 100,0% de preenchimento em todo o mês de jan/2012). Esquema de 4 colunas sem flag explícita de QC.",
+          "coveragePct": null,
+          "qualitySummary": "O preenchimento disponível é mensal; o recorte do evento não foi quantificado separadamente. Esquema de 4 colunas sem flag explícita de QC.",
           "gapsAndInconsistencies": [
             "Cabeçalho 'DATA E HORA' sem GMT; incerteza de 1 h entre BRST (UTC−2) e UTC−3 fixo.",
             "Diferença de ~2,41 m entre 6,91 m (INEA) e 4,50 m (RHN 58790002) comprova a independência das duas escalas."
@@ -2043,7 +2043,7 @@
         }
       ],
       "keyDivergencesAndCaveats": [
-        "Divergência SGB 428 cm vs. 431 cm em 08/01/2023 exibida transparentemente sem supressão.",
+        "Em 08/01/2023, a telemetria auditada e a Tabela 5 do SAH-Pomba 2024 (p. 17) indicam 428 cm. O Relatório da Mancha de Inundação SGB 2024 (p. 12) registra 431 cm. A origem da diferença de 3 cm ainda não foi confirmada.",
         "Lacuna total no INEA 213042120 de 01 a 18/01/2023 por erro de memória do modem; pico INEA mantido nulo.",
         "Travamento (flatline de 81,08%) em Barra do Braúna (58788600) invalida a série hidrelétrica a montante neste evento.",
         "Inundação composta: impactos na Rua Alberto Freire (Santa Luzia), Ibitinema e São Pedro decorreram do afluente Rio Pirapetinga."
@@ -2752,8 +2752,8 @@
               }
             }
           ],
-          "coveragePct": 100,
-          "qualitySummary": "Cobertura integral na janela de 25/02 a 02/03/2026 (0 ausências entre 01/02 e 30/03/2026 16:45 GMT). Confronto com o Decreto nº 025/2026 (6,31 m às 14:15 BRT) comprova que 'Data e Hora (GMT)' é UTC+0 real.",
+          "coveragePct": null,
+          "qualitySummary": "A auditoria não aponta ausências de 01/02 até 30/03/2026 16:45 GMT; a contagem exata do evento não foi apurada separadamente. O Decreto nº 025/2026 corrobora o fuso GMT para a leitura do pico.",
           "gapsAndInconsistencies": [
             "Em jan/2026 houve 2.175 linhas 'Suspeito' antes do ajuste de calibração realizado em fev/2026."
           ],

@@ -1,5 +1,6 @@
 import type { HydroMonitoringResponse, HydroQualityFlag } from "./contract.ts";
 import { isLiveIneaMonitoringEnabled } from "./httpPolicy.ts";
+import { deriveObservationState } from "./temporalContract.ts";
 import {
   INEA_FRESHNESS_POLICY,
   INEA_INSTITUTION,
@@ -75,6 +76,14 @@ function buildUnavailableResponse(
     },
     measuredAt: null,
     retrievedAt: retrievedAt.toISOString(),
+    publishedAt: null,
+    observationState: deriveObservationState({
+      status: "unavailable",
+      sourceOffset: "-03:00",
+      hasMeasurements: false,
+      timezoneConfirmed: true,
+    }),
+    timezoneConfirmed: true,
     ageMinutes: null,
     freshnessPolicy: {
       expectedCadenceMinutes: INEA_FRESHNESS_POLICY.expectedCadenceMinutes,

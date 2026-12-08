@@ -19,6 +19,32 @@ Pipeline Python reproduzível, isolado da aplicação web (`app/`, `components/`
 
 ## Execução
 
+### ANA cota 58790002, demonstração local
+
+Em uma worktree Windows com Python 3.11+, gere a série no diretório temporário de D:.
+
+```powershell
+. 'D:/programations/_operacoes/armazenamento/Usar-Programations.ps1' -Project floodsim
+python -B -m scripts.research.hydrology.import_ana_stage --name demo
+```
+
+O envelope sintético fornece `classification`, `sourceOffset`, `receivedAt` e `items` com o formato de cota do [manual ANA](https://www.gov.br/ana/pt-br/assuntos/monitoramento-e-eventos-criticos/monitoramento-hidrologico/orientacoes-manuais/manuais/manual-hidrowebservice_publica.pdf/view). A cadência de 15 min e o offset -03:00 são hipóteses da fixture. A importação registra unidade, QC, SHA-256 do lote e os instantes de medição, atualização na fonte e recepção. Uma atualização mais recente substitui a anterior. Repetições idênticas e versões antigas preservam os bytes; conflitos de mesma atualização abortam. O snapshot é substituído atomicamente após validação do lote, em execução local com um gravador.
+
+O JSON contém `points` no formato de hidrográficos, `records` com proveniência e `gaps` entre timestamps acima da cadência. Uma cota nula permanece nula, sem preenchimento, e zero permanece medido. Na interface, abra **Histórico → Reproduzir série sintética no Histórico** e selecione esse JSON.
+O navegador lê um recorte de até 24 horas, sem enviar o arquivo ao servidor. O gráfico sintético
+usa a régua de teste e fica independente dos limiares oficiais, do INEA e do mapa SGB.
+
+Uma resposta oficial previamente autorizada pode ser validada sem importar as medições:
+
+```ash
+python -B -m scripts.research.hydrology.import_ana_stage --validate-observed < resposta-oficial.json
+```
+
+O comando recebe a resposta pela entrada padrão. O resumo contém procedência,
+identidade da estação, contagens, intervalos e disponibilidade dos horários de atualização.
+Quando a fonte omite o fuso, a validação preserva essa lacuna. O modo de validação não grava
+artefatos nem transforma a resposta oficial em um arquivo de demonstração.
+
 ```bash
 # Verificar integridade dos 98 artefatos registrados em run_manifest.json sem sobrescrever o manifesto
 python -m scripts.research.hydrology.pipeline --verify-only
@@ -79,3 +105,37 @@ Os dados volumosos da execução original do `EXP-2026-001` (~`554,67 MB`) perma
   1. Validar localmente com `--verify-only` antes da cópia.
   2. Empacotar `data/raw/hydrology/` e `data/processed/hydrology/` junto com uma cópia de `data/metadata/hydrology/run_manifest.json` em armazenamento controlado pelo mantenedor (ex.: mídia local/Drive institucional privado, nunca repositório público).
   3. Registrar o SHA-256 do arquivo de backup após a transferência e validar uma restauração de teste com `--verify-only`.
+## Importação privada do histórico INEA
+
+Use apenas a cópia oficial obtida e verificada, em uma pasta privada fora do Git. O importador não consulta a rede. Para cada planilha, confira o nome e registre o SHA-256 no momento da aquisição. A vinculação à estação vem do inventário institucional e do arquivo conferido, pois o cabeçalho das abas não identifica sozinho a estação.
+
+| Planilha | Estação INEA | Referência ANA fluviométrica | Referência ANA pluviométrica |
+| --- | --- | --- | --- |
+| Santo Antonio de Pádua.xlsx | `INEA-213042120` | `58774000` | `2141094` |
+| Ponte Paraoquena.xlsx | `INEA-BE7176FE` | `58789000` | `2142083` |
+
+```powershell
+& 'D:/programations/_operacoes/armazenamento/Usar-Programations.ps1' -Project floodsim
+$env:FLOODSIM_PRIVATE_INEA_DIR = 'D:/caminho-privado'
+python -m scripts.research.hydrology.import_inea_history "D:/caminho-privado/Ponte Paraoquena.xlsx" "D:/caminho-privado/ponte.sqlite" --station INEA-BE7176FE --sha256 DIGEST_CONFERIDO
+python -m unittest tests.research.test_inea_history_import -v
+```
+
+O SQLite é novo, com tabelas `provenance` e `source_rows` e a visão `normalized`. A origem é rastreável via SHA-256, aba, linha e valor original da célula de tempo. Nível bruto e corrigido ficam separados e passam de m para cm. Zero permanece zero e célula sem valor numérico fica nula. O importador preserva classificações reconhecidas, sem interpretar comentários livres. Chuva fica fora deste recorte. A referência vertical continua específica da estação e pendente de confirmação.
+
+Em 2015 e anos posteriores, cabeçalhos com UTC/GMT recebem carimbo UTC. Seriais Excel são arredondados ao segundo para evitar erros de representação. Até 2014 o importador preserva o relógio apresentado na planilha sem atribuir offset. As abas iniciais de Ponte têm cabeçalho UTC em conflito com a orientação institucional de horário local. A aba 2013 de Pádua tem registros de 2014 na auditoria anterior. O importador conserva os carimbos de 2014 e contabiliza a divergência sem rotular os registros como 2013. Esses períodos, e abas posteriores sem marca explícita, ficam fora da visão UTC até validação. A visão UTC consolida duplicatas iguais, mantém o vínculo com as linhas originais e anula as cotas em conflitos. Lacunas são medidas por intervalos entre registros com valores, sem interpolação.
+
+O resumo do comando distingue a primeira/última célula marcada da primeira/última linha com nível numérico. O banco e o resumo permanecem em ambiente privado. A validação das permissões e do destino cabe à coordenação antes de qualquer uso da saída na aplicação ou na hospedagem.
+
+### Consulta local privada do acervo INEA
+
+A versão padrão do app não tem rota de leitura do acervo. Para o ensaio autorizado, compile o app e prepare uma cópia de execução com `.next`, `public`, `package.json` e dependências disponíveis em um diretório de D: fora do Git. Não coloque os bancos nessa cópia. Em PowerShell, na pasta de execução:
+
+```powershell
+$env:FLOODSIM_PRIVATE_INEA = '1'
+node D:/programations/padua-floodsim-official-collection/scripts/run-private-inea-history.mjs `
+  'D:/pasta-privada/ponte-entrega.sqlite' DIGEST_PONTE `
+  'D:/pasta-privada/padua-drive-import.sqlite' DIGEST_PADUA
+```
+
+Abra `http://127.0.0.1:3177` e selecione **Histórico → INEA · Histórico privado**. A seleção de estação alterna entre os bancos verificados de Ponte Paraoquena (`INEA-BE7176FE`) e Santo Antônio de Pádua (`INEA-213042120`), mantendo a seleção diária em UTC com cotas bruta e corrigida, lacunas, conflitos e classificação disponível. A leitura exige a origem local exata e os bancos verificados, abertos somente para leitura. O navegador recebe um dia por consulta e o endpoint não permite cache. Não use proxy, túnel ou hospedagem. Pare o processo e retire a variável para desativar o acesso. O TEST acadêmico e o servidor normal não incluem esse leitor.

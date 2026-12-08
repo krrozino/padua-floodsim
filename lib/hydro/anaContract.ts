@@ -1,0 +1,193 @@
+import {
+  isObservationState,
+  isSourceClockTimestamp,
+  isUtcIsoTimestamp,
+  type ObservationState,
+} from "./temporalContract.ts";
+
+export const ANA_STATION_ID = "58790002";
+export const ANA_STATION_NAME = "Santo Antônio de Pádua II";
+export const ANA_SOURCE = "ANA HidroWebService";
+export const ANA_DISPLAY_ZONE = "America/Sao_Paulo";
+export const ANA_UNCONFIRMED_OFFSET = "unconfirmed";
+export const ANA_DEMO_MODE = "demo";
+export const ANA_POLL_MS = 5 * 60_000;
+export const ANA_SCHEDULE_CADENCE_MS = 15 * 60_000;
+export const ANA_SCHEDULE_JITTER_MS = 15 * 60_000;
+export const ANA_SCHEDULE_STALE_MS = ANA_SCHEDULE_CADENCE_MS + ANA_SCHEDULE_JITTER_MS + 5 * 60_000;
+export const ANA_RUNTIME_CACHE_TTL_S = 24 * 60 * 60;
+export const ANA_WINDOW_MS = 24 * 60 * 60_000;
+export const ANA_STALE_MS = 45 * 60_000;
+export const ANA_MAX_ROWS = 300;
+export const ANA_MAX_BYTES = 256 * 1024;
+
+export type AnaMode = "observed" | "synthetic";
+
+export type AnaEndpointKind = "adotada" | "detalhada";
+
+export interface AnaTimestampConflictCandidate {
+  updatedAt: string | null;
+  stageM: number | null;
+  rawStageCm?: number | null;
+  qcStatus?: string;
+}
+
+export interface AnaTimestampConflict {
+  measuredAt: string;
+  candidates: AnaTimestampConflictCandidate[];
+}
+
+export interface AnaRainfallSummary {
+  rainMm: number | null;
+  windowMinutes: number | null;
+  coverageKnown: boolean;
+  measuredAt: string | null;
+  unitOriginal: "mm";
+  qualityFlags?: string[];
+}
+
+export interface AnaStage {
+  measuredAt: string;
+  updatedAt: string | null;
+  stageM: number | null;
+  publishedAt?: string | null;
+  rawStageCm?: number | null;
+  unitOriginal?: "cm";
+  qcStatus?: string;
+  conflict?: boolean;
+}
+
+export interface AnaSnapshot {
+  classification: AnaMode;
+  stationId: typeof ANA_STATION_ID;
+  sourceOffset: string;
+  retrievedAt: string;
+  rows: AnaStage[];
+  publishedAt?: string | null;
+  endpointKind?: AnaEndpointKind;
+  cadenceMs?: number;
+  conflicts?: AnaTimestampConflict[];
+  rainfall?: AnaRainfallSummary | null;
+}
+
+export interface AnaReading {
+  status: "fresh" | "stale" | "unavailable";
+  classification: AnaMode;
+  snapshot: AnaSnapshot | null;
+  observationState?: ObservationState;
+  timezoneConfirmed?: boolean;
+  unitOriginal?: "cm";
+  crosswalkValidated?: false;
+  availableRanges?: string[];
+  windowIndicators?: unknown;
+  rainfall?: AnaRainfallSummary | null;
+  publishedAt?: string | null;
+}
+
+export function isAnaOffset(value: unknown): value is string {
+  return value === ANA_UNCONFIRMED_OFFSET ||
+    (typeof value === "string" && /^(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/.test(value));
+}
+
+function isOptionalTimestamp(value: unknown, unconfirmed: boolean): boolean {
+  if (value === undefined || value === null) return true;
+  if (isUtcIsoTimestamp(value)) return true;
+  return unconfirmed && isSourceClockTimestamp(value);
+}
+
+export function isAnaSnapshot(value: unknown): value is AnaSnapshot {
+  if (!value || typeof value !== "object") return false;
+  const snapshot = value as Partial<AnaSnapshot>;
+  if (
+    (snapshot.classification !== "observed" && snapshot.classification !== "synthetic") ||
+    snapshot.stationId !== ANA_STATION_ID ||
+    !isAnaOffset(snapshot.sourceOffset) ||
+    !isUtcIsoTimestamp(snapshot.retrievedAt) ||
+    !Array.isArray(snapshot.rows) || snapshot.rows.length > ANA_MAX_ROWS
+  ) return false;
+
+  const unconfirmed = snapshot.sourceOffset === ANA_UNCONFIRMED_OFFSET;
+  if (!isOptionalTimestamp(snapshot.publishedAt, unconfirmed)) return false;
+  if (
+    snapshot.endpointKind !== undefined &&
+    snapshot.endpointKind !== "adotada" &&
+    snapshot.endpointKind !== "detalhada"
+  ) return false;
+  if (
+    snapshot.cadenceMs !== undefined &&
+    (typeof snapshot.cadenceMs !== "number" || !Number.isFinite(snapshot.cadenceMs) || snapshot.cadenceMs <= 0)
+  ) return false;
+  if (snapshot.conflicts !== undefined && !Array.isArray(snapshot.conflicts)) return false;
+
+  const retrievedAt = Date.parse(snapshot.retrievedAt);
+  let previous = Infinity;
+  let previousClock = "";
+  return snapshot.rows.every((row: unknown) => {
+    if (!row || typeof row !== "object") return false;
+    const {
+      measuredAt,
+      updatedAt,
+      stageM,
+      publishedAt,
+      rawStageCm,
+      unitOriginal,
+      qcStatus,
+      conflict,
+    } = row as Partial<AnaStage>;
+    if (stageM !== null && (typeof stageM !== "number" || !Number.isFinite(stageM))) return false;
+    if (!isOptionalTimestamp(publishedAt, unconfirmed)) return false;
+    if (
+      rawStageCm !== undefined &&
+      rawStageCm !== null &&
+      (typeof rawStageCm !== "number" || !Number.isFinite(rawStageCm))
+    ) return false;
+    if (unitOriginal !== undefined && unitOriginal !== "cm") return false;
+    if (qcStatus !== undefined && typeof qcStatus !== "string") return false;
+    if (conflict !== undefined && typeof conflict !== "boolean") return false;
+    if (unconfirmed) {
+      if (!isSourceClockTimestamp(measuredAt) ||
+          (updatedAt !== null && !isSourceClockTimestamp(updatedAt))) return false;
+      if (previousClock && measuredAt >= previousClock) return false;
+      previousClock = measuredAt;
+      return true;
+    }
+    if (!isUtcIsoTimestamp(measuredAt) ||
+        (updatedAt !== null && (!isUtcIsoTimestamp(updatedAt) || Date.parse(updatedAt) > retrievedAt))) {
+      return false;
+    }
+    const timestamp = Date.parse(measuredAt);
+    if (timestamp > retrievedAt || timestamp < retrievedAt - ANA_WINDOW_MS || timestamp >= previous) {
+      return false;
+    }
+    previous = timestamp;
+    return true;
+  });
+}
+
+export function isAnaReading(value: unknown): value is AnaReading {
+  if (!value || typeof value !== "object") return false;
+  const {
+    status,
+    classification,
+    snapshot,
+    observationState,
+    timezoneConfirmed,
+    unitOriginal,
+    crosswalkValidated,
+    availableRanges,
+    publishedAt,
+  } = value as Partial<AnaReading>;
+  if (classification !== "observed" && classification !== "synthetic") return false;
+  if (observationState !== undefined && !isObservationState(observationState)) return false;
+  if (timezoneConfirmed !== undefined && typeof timezoneConfirmed !== "boolean") return false;
+  if (unitOriginal !== undefined && unitOriginal !== "cm") return false;
+  if (crosswalkValidated !== undefined && crosswalkValidated !== false) return false;
+  if (
+    availableRanges !== undefined &&
+    (!Array.isArray(availableRanges) || !availableRanges.every((r) => typeof r === "string"))
+  ) return false;
+  if (publishedAt !== undefined && publishedAt !== null && typeof publishedAt !== "string") return false;
+  if (snapshot === null) return status === "unavailable";
+  return (status === "fresh" || status === "stale" || status === "unavailable") &&
+    isAnaSnapshot(snapshot) && snapshot.classification === classification;
+}

@@ -1,502 +1,363 @@
 import { test, expect, type Page } from "@playwright/test";
-import type { HydroMonitoringResponse } from "../lib/hydro/contract";
+import { ANA_DEMO_MODE, ANA_POLL_MS, ANA_STATION_ID, ANA_UNCONFIRMED_OFFSET, isAnaReading, type AnaReading } from "../lib/hydro/anaContract";
 
-function sgbPayload(level: number) {
+const endpoint = `/api/hydro/observations?provider=ana&station=${ANA_STATION_ID}`;
+const measuredAt = "2026-11-25T02:45:00.000Z";
+const retrievedAt = "2026-11-25T02:57:00.000Z";
+
+function synthetic(status: AnaReading["status"], stageM = 0): AnaReading {
   return {
-    classification: "official_reference",
-    levelCm: level,
-    layerName: `COTA_${level}cm`,
-    geojson: {
-      type: "FeatureCollection",
-      features: [
-        {
-          type: "Feature",
-          properties: { testStage: level },
-          geometry: {
-            type: "Polygon",
-            coordinates: [
-              [
-                [-42.19, -21.54],
-                [-42.18, -21.54],
-                [-42.18, -21.53],
-                [-42.19, -21.54],
-              ],
-            ],
-          },
-        },
+    classification: "synthetic",
+    status,
+    snapshot: status === "unavailable" ? null : {
+      classification: "synthetic",
+      stationId: ANA_STATION_ID,
+      sourceOffset: "-03:00",
+      retrievedAt,
+      rows: [
+        { measuredAt, updatedAt: null, stageM },
+        { measuredAt: "2026-11-25T02:30:00.000Z", updatedAt: null, stageM: null },
       ],
     },
   };
 }
 
-function makeHydroObservation(
-  overrides: Partial<HydroMonitoringResponse> & {
-    stageCm?: number | null;
-    includeRain?: boolean;
-  } = {},
-): HydroMonitoringResponse {
-  const status = overrides.status ?? "fresh";
-  const stageCm = overrides.stageCm === undefined ? 417 : overrides.stageCm;
-  const measuredAt =
-    status === "unavailable" || status === "invalid"
-      ? null
-      : (overrides.measuredAt ?? "2026-11-24T23:45:00-03:00");
-  const retrievedAt = overrides.retrievedAt ?? "2026-11-25T02:57:00.000Z";
-  const includeRain = overrides.includeRain ?? true;
-
-  return {
-    schemaVersion: "1.0",
-    classification: "observed",
-    status,
-    provider: "inea",
-    institution: "INEA — Instituto Estadual do Ambiente (Alerta de Cheias)",
-    station: {
-      stationId: "213042120",
-      stationName: "Santo Antônio de Pádua",
-      riverName: "Rio Pomba",
-      coordinates: {
-        latitude: -21.511110305786,
-        longitude: -42.207527160645,
-        crs: "EPSG:4326",
-      },
-      publicPageUrl:
-        "https://alertadecheias.inea.rj.gov.br/alertadecheias/21304212020.html",
-      sourceUrl:
-        "https://alertadecheias.inea.rj.gov.br/alertadecheias/21304212020.xml",
-      gaugeReference: {
-        stationCode: "213042120",
-        rhnCode: null,
-        gaugeZeroMeters: null,
-        verticalDatum: null,
-        attentionStageCm: 400,
-        overflowStageCm: 500,
-        crosswalkValidated: false,
-      },
-    },
-    measuredAt,
-    retrievedAt,
-    ageMinutes:
-      status === "unavailable" || status === "invalid"
-        ? null
-        : (overrides.ageMinutes ?? (status === "stale" ? 55 : 12)),
-    freshnessPolicy: {
-      expectedCadenceMinutes: 15,
-      staleAfterMinutes: 45,
-      cacheTtlSeconds: 300,
-    },
-    latestStage:
-      status === "unavailable" || status === "invalid" || stageCm === null
-        ? null
-        : {
-            classification: "observed",
-            provider: "inea",
-            institution: "INEA — Instituto Estadual do Ambiente (Alerta de Cheias)",
-            stationId: "213042120",
-            stationName: "Santo Antônio de Pádua",
-            riverName: "Rio Pomba",
-            coordinates: {
-              latitude: -21.511110305786,
-              longitude: -42.207527160645,
-              crs: "EPSG:4326",
-            },
-            sourceUrl:
-              "https://alertadecheias.inea.rj.gov.br/alertadecheias/21304212020.xml",
-            publicPageUrl:
-              "https://alertadecheias.inea.rj.gov.br/alertadecheias/21304212020.html",
-            sourceRecordId: `inea:213042120:${measuredAt}`,
-            measuredAt: measuredAt!,
-            retrievedAt,
-            stageCm,
-            unitOriginal: "m",
-            rawValue: (stageCm / 100).toFixed(2),
-            gaugeReference: {
-              stationCode: "213042120",
-              rhnCode: null,
-              gaugeZeroMeters: null,
-              verticalDatum: null,
-              attentionStageCm: 400,
-              overflowStageCm: 500,
-              crosswalkValidated: false,
-            },
-            qualityFlags: status === "stale" ? ["stale"] : [],
-            status,
-            sourceHashSha256: "a".repeat(64),
-            parserVersion: "inea-xml-v1.0.0",
-          },
-    recentTrend:
-      status === "unavailable" || status === "invalid"
-        ? null
-        : overrides.recentTrend !== undefined
-          ? overrides.recentTrend
-          : {
-              direction: "falling",
-              deltaCm: -5,
-              windowMinutes: 60,
-              referenceMeasuredAt: "2026-11-24T22:45:00-03:00",
-            },
-    rainfall:
-      !includeRain || status === "unavailable" || status === "invalid"
-        ? []
-        : [
-            {
-              classification: "observed",
-              provider: "inea",
-              stationId: "213042120",
-              sensorId: "213042120-plu-15m",
-              window: "15m",
-              windowMinutes: 15,
-              label: "15 min",
-              measuredAt: measuredAt!,
-              retrievedAt,
-              rainMm: 0,
-              unitOriginal: "mm",
-              rawValue: "0.0",
-              qualityFlags: [],
-              parserVersion: "inea-xml-v1.0.0",
-            },
-            {
-              classification: "observed",
-              provider: "inea",
-              stationId: "213042120",
-              sensorId: "213042120-plu-24h",
-              window: "24h",
-              windowMinutes: 1440,
-              label: "24 h",
-              measuredAt: measuredAt!,
-              retrievedAt,
-              rainMm: 0.2,
-              unitOriginal: "mm",
-              rawValue: "0.2",
-              qualityFlags: [],
-              parserVersion: "inea-xml-v1.0.0",
-            },
-          ],
-    qualityFlags:
-      overrides.qualityFlags ??
-      (status === "stale"
-        ? ["stale"]
-        : status === "unavailable"
-          ? ["upstream_error"]
-          : status === "invalid"
-            ? ["malformed_payload"]
-            : []),
-    message:
-      overrides.message ??
-      (status === "fresh"
-        ? "Leitura oficial observada e atualizada dentro da janela operacional do INEA."
-        : status === "stale"
-          ? "Última leitura observada há 55 min (acima da janela de 45 min)."
-          : status === "unavailable"
-            ? "Não foi possível consultar a estação oficial do INEA neste momento."
-            : "Payload inválido recebido da fonte oficial."),
-    scientificDisclaimer:
-      "Medição observada na estação INEA 213042120. Não altera automaticamente a mancha oficial SGB.",
-  };
-}
-
-async function stubBaseMapAndSgb(page: Page) {
-  await page.route("**/tile.openstreetmap.org/**", (route) => route.abort());
-  await page.route("**/demotiles.maplibre.org/**", (route) => route.abort());
+async function stubExternalMap(page: Page) {
+  await page.route("**/*", (route) => {
+    const origin = new URL(route.request().url()).origin;
+    return origin === "http://localhost:3000" || origin === "http://127.0.0.1:3000"
+      ? route.fallback() : route.abort();
+  });
   await page.route("**/api/sgb/flood?*", async (route) => {
-    const level = Number(new URL(route.request().url()).searchParams.get("level"));
-    await route.fulfill({ json: sgbPayload(level) });
+    const levelCm = Number(new URL(route.request().url()).searchParams.get("level"));
+    await route.fulfill({
+      json: {
+        classification: "official_reference",
+        levelCm,
+        layerName: `COTA_${levelCm}cm`,
+        geojson: {
+          type: "FeatureCollection",
+          features: [{
+            type: "Feature",
+            properties: { testStage: levelCm },
+            geometry: {
+              type: "Polygon",
+              coordinates: [[[-42.19, -21.54], [-42.18, -21.54], [-42.18, -21.53], [-42.19, -21.54]]],
+            },
+          }],
+        },
+      },
+    });
   });
 }
 
-test("replaces mock panel, displays observed states including zero stage, and handles unavailable/invalid", async ({
-  page,
-}) => {
-  await page.clock.setFixedTime(new Date("2026-11-25T02:57:00Z"));
-  await stubBaseMapAndSgb(page);
-
-  let mode: "hold" | "fresh" | "zero" | "stale" | "unavailable" | "invalid" = "hold";
-  let releaseHold: (() => void) | undefined;
-
-  await page.route("**/api/hydro/observations*", async (route) => {
-    if (mode === "hold") {
-      await new Promise<void>((resolve) => {
-        releaseHold = resolve;
-      });
+test("Rio Agora reconsulta e recupera após snapshot inválido ou indisponível", async ({ page }) => {
+  await page.clock.install({ time: new Date(retrievedAt) });
+  await stubExternalMap(page);
+  let polls = 0;
+  await page.route(`**${endpoint}`, async (route) => {
+    polls++;
+    const responses = [
+      synthetic("fresh"), synthetic("stale"), synthetic("fresh", 9),
+      synthetic("fresh", 1.25), synthetic("unavailable"), synthetic("fresh", 1.5),
+    ];
+    const reading = responses[polls - 1] ?? responses[5];
+    if (polls === 3 && reading.snapshot) {
+      reading.snapshot.rows[0].updatedAt = "2026-11-26T02:45:00.000Z";
     }
-    if (mode === "unavailable") {
+    await route.fulfill({ status: reading.status === "unavailable" ? 503 : 200, json: reading });
+  });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  const card = page.locator("#realtime-card");
+  await expect(card).toHaveAttribute("data-classification", "mock");
+  await expect(card).toContainText("Demonstração com dados sintéticos");
+  await expect(card).toContainText("ANA HidroWebService");
+  await expect(card).toContainText("Estação 58790002");
+  await expect(card).toContainText("America/Sao_Paulo");
+  await expect(card).toContainText("0,00 m");
+  await expect(card.locator(`time[datetime="${measuredAt}"]`).first()).toContainText("23:45");
+  await expect(card.locator(`time[datetime="${retrievedAt}"]`)).toContainText("02:57 UTC");
+  const table = card.getByRole("table", { name: "Cotas das últimas 24 horas" });
+  await expect(table.getByRole("columnheader")).toHaveText(["Data", "Hora", "Nível (m)"]);
+  await expect(table.getByRole("cell", { name: "Sem cota válida" })).toBeVisible();
+  await page.clock.fastForward(ANA_POLL_MS + 1_000);
+  await expect(card.getByRole("status")).toHaveText("Desatualizado");
+  await expect(table).toBeVisible();
+  await page.clock.fastForward(ANA_POLL_MS + 1_000);
+  await expect(card.getByRole("status")).toHaveText("Indisponível");
+  await expect(table).toHaveCount(0);
+  await expect(card.getByText("9,00 m", { exact: true })).toHaveCount(0);
+  await page.clock.fastForward(ANA_POLL_MS + 1_000);
+  await expect(card.getByRole("status")).toHaveText("Atualizado");
+  await expect(card).toContainText("1,25 m");
+  await page.clock.fastForward(ANA_POLL_MS + 1_000);
+  await expect(card.getByRole("status")).toHaveText("Indisponível");
+  await expect(table).toHaveCount(0);
+  await page.clock.fastForward(ANA_POLL_MS + 1_000);
+  await expect(card.getByRole("status")).toHaveText("Atualizado");
+  await expect(card).toContainText("1,50 m");
+  expect(polls).toBe(6);
+});
+
+test("Rio Agora separa consulta recente da idade da medição com fuso desconhecido", async ({ page }) => {
+  await page.clock.install({ time: new Date(retrievedAt) });
+  await stubExternalMap(page);
+  const reading: AnaReading = {
+    status: "fresh",
+    classification: "observed",
+    snapshot: {
+      classification: "observed",
+      stationId: ANA_STATION_ID,
+      sourceOffset: ANA_UNCONFIRMED_OFFSET,
+      retrievedAt,
+      rows: [{ measuredAt: "2026-11-24T13:00:00.000", updatedAt: null, stageM: 1.25 }],
+    },
+  };
+  await page.route(`**${endpoint}`, (route) => route.fulfill({ json: reading }));
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  const card = page.locator("#realtime-card");
+  await expect(card).toHaveAttribute("data-classification", "observed");
+  await expect(card.getByRole("status")).toHaveText("Consulta recente");
+  await expect(card).toContainText("a idade da medição é desconhecida");
+  await expect(card).toContainText("24/11/2026 às 13:00 (fonte)");
+  await expect(card.locator(`time[datetime="${retrievedAt}"]`)).toContainText("02:57 UTC");
+  reading.status = "stale";
+  await page.clock.fastForward(ANA_POLL_MS + 1_000);
+  await expect(card.getByRole("status")).toHaveText("Desatualizado");
+  await expect(card.getByText("A consulta está atrasada.")).toBeVisible();
+});
+
+test("leitura ANA e mapa SGB são independentes, inclusive em tela estreita", async ({ page }) => {
+  await stubExternalMap(page);
+  await page.route(`**${endpoint}`, (route) => route.fulfill({ json: synthetic("fresh", 5.2) }));
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  const card = page.locator("#realtime-card");
+  await expect(card).toContainText("5,20 m");
+  await expect(page.locator(".scenario-status-badge")).toContainText("4,25 m");
+  for (const stage of ["3,00 m", "5,50 m"]) {
+    await page.getByRole("button", { name: stage, exact: true }).click();
+    await expect(page.locator(".scenario-status-badge")).toContainText(stage);
+    await expect(card).toContainText("5,20 m");
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("link", { name: "Monitoramento", exact: true }).click();
+  await expect(page.locator("#monitoring-section-card").getByRole("table")).toBeVisible();
+});
+
+test("Dados e fontes e metodologia atribuem Rio Agora à ANA e preservam as referências", async ({ page }) => {
+  await stubExternalMap(page);
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.getByRole("link", { name: "Dados e fontes", exact: true }).click();
+  const sources = page.locator("article").filter({ hasText: "Rio Agora — ANA HidroWebService" });
+  await expect(sources).toContainText("Santo Antônio de Pádua II (58790002)");
+  await expect(sources).toContainText("Referência documental legada");
+  await expect(sources).toContainText("INEA 213042120 / ANA FLU 58774000");
+  await expect(sources.getByRole("link", { name: /Documentação ANA/ })).toHaveAttribute(
+    "href", "https://www.ana.gov.br/hidrowebservice/swagger-ui/index.html",
+  );
+
+  await page.getByRole("link", { name: "Sobre e metodologia", exact: true }).click();
+  const methodology = page.locator("article").filter({
+    has: page.getByRole("heading", { name: "Independência entre Rio Agora e cenários SGB" }),
+  });
+  await expect(methodology).toContainText("ANA HidroWebService");
+  await expect(methodology).toContainText("Santo Antônio de Pádua II (58790002)");
+  await expect(methodology).toContainText("não seleciona nem altera automaticamente as manchas");
+  await expect(methodology).toContainText("datum vertical");
+  await expect(methodology).toContainText("INEA 213042120 (ANA FLU 58774000)");
+  await expect(page.getByRole("note")).toContainText("Esta plataforma não substitui os alertas");
+});
+
+test("leitores não aceitam refresh ou estação alheia e ficam indisponíveis por padrão", async ({ request }) => {
+  for (const path of [
+    "/api/hydro/observations?refresh=1",
+    "/api/hydro/observations?provider=inea&nocache=123",
+    endpoint + "&refresh=1",
+    "/api/hydro/observations?provider=ana&station=58774000",
+    endpoint + "&provider=ana",
+  ]) {
+    const response = await request.get(path);
+    expect(response.status(), path).toBe(400);
+    expect(response.headers()["cache-control"]).toBe("no-store");
+  }
+
+  const legacy = await request.get("/api/hydro/observations");
+  expect(legacy.status()).toBe(503);
+  expect(legacy.headers()["cache-control"]).toBe("no-store");
+  expect(await legacy.json()).toMatchObject({
+    status: "unavailable", latestStage: null, message: expect.stringMatching(/homologação/i),
+  });
+  expect((await request.get(endpoint + "&demo=1")).status()).toBe(400);
+  const ana = await request.get(endpoint);
+  expect(ana.headers()["cache-control"]).toBe("no-store");
+  if (process.env.FLOODSIM_ANA_MODE === ANA_DEMO_MODE) {
+    expect(ana.status()).toBe(200);
+    const body: unknown = await ana.json();
+    expect(isAnaReading(body)).toBe(true);
+    expect(body).toMatchObject({ status: "fresh", classification: "synthetic" });
+  } else {
+    expect(ana.status()).toBe(503);
+    expect(await ana.json()).toEqual({ classification: "observed", snapshot: null, status: "unavailable" });
+  }
+});
+test("Rio Agora em modo demo lê uma série sintética real do endpoint local", async ({ page }) => {
+  test.skip(process.env.FLOODSIM_ANA_MODE !== ANA_DEMO_MODE, "requer inicialização com modo demo");
+  await stubExternalMap(page);
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.getByRole("link", { name: "Monitoramento", exact: true }).click();
+  const card = page.locator("#monitoring-section-card");
+  await expect(card).toHaveAttribute("data-classification", "mock");
+  await expect(card).toContainText("Demonstração com dados sintéticos");
+  await expect(card).toContainText("Formato ANA HidroWebService · Estação 58790002");
+  await expect(card).toContainText("Horários de medição simulados");
+  await expect(card).toContainText("Horário da geração");
+  await expect(card).toContainText("0,00 m");
+  const table = card.getByRole("table", { name: "Cotas das últimas 24 horas" });
+  await expect(table.getByRole("row")).toHaveCount(97);
+  await expect(table.getByRole("cell", { name: "Sem cota válida" })).toHaveCount(1);
+});
+
+test("Rio Agora exibe conversão, indicadores verificáveis, lacunas sem interpolação e limiares condicionais da 58790002", async ({ page }) => {
+  await stubExternalMap(page);
+  const tLatest = Date.parse("2026-11-25T15:00:00.000Z");
+  const iso = (minutesAgo: number) => new Date(tLatest - minutesAgo * 60_000).toISOString();
+  const payload: AnaReading = {
+    status: "fresh",
+    classification: "observed",
+    observationState: "recent_measurement",
+    timezoneConfirmed: true,
+    unitOriginal: "cm",
+    crosswalkValidated: false,
+    availableRanges: ["6h", "12h", "24h"],
+    publishedAt: null,
+    rainfall: {
+      rainMm: 12.4,
+      windowMinutes: 60,
+      coverageKnown: false,
+      measuredAt: iso(0),
+      unitOriginal: "mm",
+    },
+    snapshot: {
+      classification: "observed",
+      stationId: ANA_STATION_ID,
+      sourceOffset: "-03:00",
+      retrievedAt: iso(-2),
+      rows: [
+        { measuredAt: iso(0), updatedAt: null, stageM: 1.5, rawStageCm: 150, unitOriginal: "cm", qcStatus: "0" },
+        { measuredAt: iso(75 + 29 / 60), updatedAt: null, stageM: 1.6, rawStageCm: 160, unitOriginal: "cm", qcStatus: "0" },
+        { measuredAt: iso(90), updatedAt: null, stageM: null, rawStageCm: null, unitOriginal: "cm", qcStatus: "1" },
+        { measuredAt: iso(180), updatedAt: null, stageM: 1.35, rawStageCm: 135, unitOriginal: "cm", qcStatus: "0" },
+        { measuredAt: iso(360), updatedAt: null, stageM: 1.2, rawStageCm: 120, unitOriginal: "cm", qcStatus: "0" },
+      ],
+    },
+  };
+
+  await page.clock.install({ time: new Date(iso(-2)) });
+  await page.route(`**${endpoint}`, (route) => route.fulfill({ json: payload }));
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+
+  const card = page.locator("#realtime-card");
+  await expect(card.locator("[data-observation-state='recent_measurement']")).toBeVisible();
+  await expect(card).toContainText("1,50 m");
+  await expect(card).toContainText("150 cm originais (÷ 100)");
+
+  const metrics = card.getByLabel("Indicadores verificáveis da janela");
+  await expect(metrics).toContainText("Variação 1 hIndisponível");
+  await expect(metrics).toContainText("+0,15 m (+15,0 cm)");
+  await expect(metrics).toContainText("+0,30 m (+30,0 cm)");
+  await expect(metrics).toContainText("1,60 m / 1,20 m");
+  await expect(metrics).toContainText("-7,9 cm/h");
+  await expect(metrics).toContainText("cobertura indisponível");
+
+  const chart = card.getByLabel("Gráfico interativo de nível do Rio Pomba");
+  await expect(chart.locator("[data-gap-band]")).toHaveCount(3);
+  await expect(chart.locator("[data-chart-segment]")).toHaveCount(4);
+  await expect(chart.locator("[data-reference-line='attention']")).toBeVisible();
+  await expect(chart.locator("[data-reference-line='alert']")).toBeVisible();
+  await expect(chart.locator("[data-reference-line='flood']")).toBeVisible();
+  await expect(chart).not.toContainText("4,00 m");
+  await expect(chart).not.toContainText("5,00 m");
+
+  for (const disabledLabel of ["7d", "30d", "Personalizado"]) {
+    const btn = chart.getByRole("button", { name: disabledLabel, exact: true });
+    await expect(btn).toBeDisabled();
+    await expect(btn).toHaveAttribute("aria-disabled", "true");
+  }
+});
+
+test("Rio Agora não faz fallback para 24h em falha de janela histórica e envia intervalo customizado em UTC", async ({ page }) => {
+  await stubExternalMap(page);
+  const tLatest = Date.parse("2026-11-25T15:00:00.000Z");
+  const iso = (minutesAgo: number) => new Date(tLatest - minutesAgo * 60_000).toISOString();
+  const baseReading: AnaReading = {
+    status: "fresh",
+    classification: "observed",
+    observationState: "recent_measurement",
+    timezoneConfirmed: true,
+    unitOriginal: "cm",
+    crosswalkValidated: false,
+    availableRanges: ["6h", "12h", "24h", "7d", "30d", "custom"],
+    publishedAt: null,
+    snapshot: {
+      classification: "observed",
+      stationId: ANA_STATION_ID,
+      sourceOffset: "-03:00",
+      retrievedAt: iso(-1),
+      rows: [
+        { measuredAt: iso(0), updatedAt: null, stageM: 1.5, rawStageCm: 150, unitOriginal: "cm", qcStatus: "0" },
+        { measuredAt: iso(15), updatedAt: null, stageM: 1.45, rawStageCm: 145, unitOriginal: "cm", qcStatus: "0" },
+        { measuredAt: iso(420), updatedAt: null, stageM: 1.1, rawStageCm: 110, unitOriginal: "cm", qcStatus: "0" },
+      ],
+    },
+  };
+
+  const requestedUrls: string[] = [];
+  await page.route("**/api/hydro/observations?*", async (route) => {
+    const url = new URL(route.request().url());
+    requestedUrls.push(url.search);
+    const range = url.searchParams.get("range");
+    if (range === "7d") {
       return route.fulfill({
         status: 503,
-        json: makeHydroObservation({ status: "unavailable" }),
+        json: { classification: "observed", snapshot: null, status: "unavailable", observationState: "source_unavailable" },
       });
     }
-    if (mode === "invalid") {
-      return route.fulfill({
-        status: 502,
-        body: "{not-valid-json",
-        contentType: "application/json",
-      });
+    if (range === "custom") {
+      return route.fulfill({ status: 200, json: baseReading });
     }
-    if (mode === "stale") {
-      return route.fulfill({
-        status: 200,
-        json: makeHydroObservation({
-          status: "stale",
-          measuredAt: "2026-11-24T22:50:00-03:00",
-          ageMinutes: 67,
-        }),
-      });
-    }
-    if (mode === "zero") {
-      return route.fulfill({
-        status: 200,
-        json: makeHydroObservation({
-          status: "fresh",
-          stageCm: 0,
-          recentTrend: null,
-          includeRain: false,
-        }),
-      });
-    }
-    return route.fulfill({
-      status: 200,
-      json: makeHydroObservation({ status: "fresh", stageCm: 417 }),
-    });
+    return route.fulfill({ status: 200, json: baseReading });
   });
 
-  await page.goto("/", { waitUntil: "domcontentloaded" });
-  const card = page.locator("#realtime-card");
-
-  // Mock strings must never exist in the public UI.
-  await expect(page.locator("body")).not.toContainText("MOCK / DEMO");
-  await expect(page.locator("body")).not.toContainText("Nível fictício");
-  await expect(page.locator("body")).not.toContainText("4,35 m");
-  await expect(page.locator("body")).not.toContainText("62 mm");
-
-  await expect(card).toContainText("Consultando...");
-
-  mode = "fresh";
-  releaseHold?.();
-
-  await expect(card).toContainText("Dado observado · INEA");
-  await expect(card).toContainText("Atualizado");
-  await expect(card).toContainText("4,17 m");
-  await expect(card).toContainText("417 cm na régua INEA");
-  await expect(card).toContainText("Descendo ↘");
-  await expect(card).toContainText("24/11/2026 às 23:45 (BRT)");
-  await expect(card).toContainText("24/11/2026 às 23:57 (BRT)");
-  await expect(card).toContainText("0,0 mm");
-  await expect(card).toContainText("0,2 mm");
-
-  const sourceLink = card.getByRole("link", {
-    name: /Monitoramento oficial INEA \(213042120\)/,
-  });
-  await expect(sourceLink).toHaveAttribute(
-    "href",
-    "https://alertadecheias.inea.rj.gov.br/alertadecheias/21304212020.html",
-  );
-
-  // Legitimate 0.00 m stage must render as 0,00 m and not as missing/unavailable.
-  mode = "zero";
-  await card.getByRole("button", { name: "Atualizar leitura" }).click();
-  await expect(card).toContainText("0,00 m");
-  await expect(card).toContainText("0 cm na régua INEA");
-  await expect(card).toContainText("Não calculável");
-  await expect(card).not.toContainText("Chuva acumulada");
-
-  // Stale reading state
-  mode = "stale";
-  await card.getByRole("button", { name: "Atualizar leitura" }).click();
-  await expect(card).toContainText("Desatualizado");
-  await expect(card).toContainText("4,17 m");
-
-  // Unavailable upstream state -> objective citizen message & no invented numbers
-  mode = "unavailable";
-  await card.getByRole("button", { name: "Atualizar leitura" }).click();
-  await expect(card).toContainText("Indisponível");
-  await expect(card).toContainText(
-    "Consulta automática indisponível no momento. Consulte o monitoramento oficial do INEA.",
-  );
-  await expect(card).not.toContainText("4,17 m");
-
-  // Invalid payload state -> no numbers shown
-  mode = "invalid";
-  await card.getByRole("button", { name: "Atualizar leitura" }).click();
-  await expect(card).toContainText("Dado inválido");
-  await expect(card).toContainText("Indisponível");
-
-  // Recovery on next valid refresh
-  mode = "fresh";
-  await card.getByRole("button", { name: "Atualizar leitura" }).click();
-  await expect(card).toContainText("Atualizado");
-  await expect(card).toContainText("4,17 m");
-});
-
-test("transitions from fresh to stale via injectable clock and polls every 5 minutes", async ({
-  page,
-}) => {
-  await page.clock.install({ time: new Date("2026-11-25T02:57:00Z") });
-  await stubBaseMapAndSgb(page);
-
-  let requestCount = 0;
-  let serveFresh = true;
-
-  await page.route("**/api/hydro/observations*", async (route) => {
-    requestCount += 1;
-    if (serveFresh) {
-      return route.fulfill({
-        status: 200,
-        json: makeHydroObservation({
-          status: "fresh",
-          stageCm: 417,
-          measuredAt: "2026-11-24T23:45:00-03:00",
-          ageMinutes: 12,
-        }),
-      });
-    }
-    return route.fulfill({
-      status: 200,
-      json: makeHydroObservation({
-        status: "fresh",
-        stageCm: 429,
-        measuredAt: "2026-11-25T00:35:00-03:00",
-        retrievedAt: "2026-11-25T03:37:00.000Z",
-        ageMinutes: 2,
-      }),
-    });
-  });
-
-  await page.goto("/", { waitUntil: "domcontentloaded" });
-  const card = page.locator("#realtime-card");
-  await expect(card).toContainText("Atualizado");
-  await expect(card).toContainText("4,17 m");
-  expect(requestCount).toBe(1);
-
-  // Advance 5 minutes -> periodic poll runs
-  await page.clock.runFor(300_000);
-  await expect.poll(() => requestCount).toBeGreaterThanOrEqual(2);
-
-  // Simulate upstream freezing on old timestamp while clock advances past 45 min
-  await page.route("**/api/hydro/observations*", async (route) => {
-    requestCount += 1;
-    return route.fulfill({
-      status: 200,
-      json: makeHydroObservation({
-        status: "fresh",
-        stageCm: 417,
-        measuredAt: "2026-11-24T23:45:00-03:00",
-        ageMinutes: 12,
-      }),
-    });
-  });
-
-  await page.clock.fastForward(40 * 60_000);
-  await expect(card).toContainText("Desatualizado");
-
-  // Next poll delivers newer reading -> recovers to Atualizado
-  await page.unroute("**/api/hydro/observations*");
-  serveFresh = false;
-  await page.route("**/api/hydro/observations*", async (route) => {
-    requestCount += 1;
-    return route.fulfill({
-      status: 200,
-      json: makeHydroObservation({
-        status: "fresh",
-        stageCm: 429,
-        measuredAt: "2026-11-25T00:35:00-03:00",
-        retrievedAt: "2026-11-25T03:45:00.000Z",
-        ageMinutes: 2,
-      }),
-    });
-  });
-
-  await page.clock.runFor(300_000);
-  await expect(card).toContainText("Atualizado");
-  await expect(card).toContainText("4,29 m");
-});
-
-test("keeps INEA observations scientifically independent from SGB scenarios across desktop and mobile", async ({
-  page,
-}) => {
-  await page.clock.setFixedTime(new Date("2026-11-25T02:57:00Z"));
-  await stubBaseMapAndSgb(page);
-
-  await page.route("**/api/hydro/observations*", async (route) => {
-    await route.fulfill({
-      status: 200,
-      json: makeHydroObservation({ status: "fresh", stageCm: 520 }),
-    });
-  });
-
+  await page.clock.install({ time: new Date(iso(-1)) });
   await page.goto("/", { waitUntil: "domcontentloaded" });
 
   const card = page.locator("#realtime-card");
-  const sliderCard = page.locator(".slider-card");
+  await expect(card.getByRole("table", { name: "Cotas das últimas 24 horas" })).toBeVisible();
 
-  // INEA reads 5,20 m, but SGB slider MUST remain at its default 4,25 m scenario.
-  await expect(card).toContainText("5,20 m");
-  await expect(sliderCard).toContainText("4,25 m");
-  await expect(page.locator(".scenario-status-badge")).toContainText("4,25 m");
+  // Dynamic caption for 6h
+  await card.getByRole("button", { name: "6h", exact: true }).click();
+  await expect(card.getByRole("table", { name: "Cotas das últimas 6 horas" })).toBeVisible();
 
-  // Changing SGB scenario must never mutate observed INEA reading.
-  await page.getByRole("button", { name: "3,00 m", exact: true }).click();
-  await expect(page.locator(".scenario-status-badge")).toContainText("3,00 m");
-  await expect(card).toContainText("5,20 m");
+  // Archive 7d failure MUST NOT display 24h metrics or table under "7d"
+  await card.getByRole("button", { name: "7d", exact: true }).click();
+  await expect(card.getByText("Arquivo histórico indisponível")).toBeVisible();
+  await expect(card.getByText("Máxima / Mínima (7d)")).toHaveCount(0);
+  await expect(card.getByRole("table")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "5,50 m", exact: true }).click();
-  await expect(page.locator(".scenario-status-badge")).toContainText("5,50 m");
-  await expect(card).toContainText("5,20 m");
+  // Return to 24h restores metrics and 24h table
+  await card.getByRole("button", { name: "Voltar para 24h" }).click();
+  await expect(card.getByRole("table", { name: "Cotas das últimas 24 horas" })).toBeVisible();
 
-  await page.screenshot({ path: "test-results/hydro-desktop.png" });
+  // Custom range parses datetime-local explicitly as UTC (not browser local timezone)
+  await card.getByRole("button", { name: "Personalizado", exact: true }).click();
+  await card.getByLabel("De (UTC)").fill("2026-11-24T12:00");
+  await card.getByLabel("Até (UTC)").fill("2026-11-25T15:00");
+  await card.getByRole("button", { name: "Aplicar", exact: true }).click();
 
-  // Mobile viewport responsiveness check
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(card).toContainText("5,20 m");
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true);
-  await page.screenshot({
-    path: "test-results/hydro-mobile.png",
-    fullPage: true,
-  });
+  const customQuery = requestedUrls.find((q) => q.includes("range=custom"));
+  expect(customQuery).toBeDefined();
+  const params = new URLSearchParams(customQuery);
+  expect(params.get("from")).toBe("2026-11-24T12:00:00.000Z");
+  expect(params.get("to")).toBe("2026-11-25T15:00:00.000Z");
 });
-
-test("rejects refresh=1 and arbitrary query params at API boundary and preserves scientific precision in UI", async ({
-  page,
-  request,
-}) => {
-  const refreshRes = await request.get("/api/hydro/observations?refresh=1");
-  expect(refreshRes.status()).toBe(400);
-  expect(refreshRes.headers()["cache-control"]).toBe("no-store");
-  const refreshBody = await refreshRes.json();
-  expect(refreshBody.error).toBe("unsupported_query_parameter");
-
-  const arbitraryRes = await request.get(
-    "/api/hydro/observations?provider=inea&nocache=123",
-  );
-  expect(arbitraryRes.status()).toBe(400);
-  expect(arbitraryRes.headers()["cache-control"]).toBe("no-store");
-
-  // Without FLOODSIM_ENABLE_LIVE_INEA=true, the server-side collector stays disabled by default
-  // and returns an honest unavailable homologation state (never mocks).
-  const defaultRes = await request.get("/api/hydro/observations");
-  expect(defaultRes.status()).toBe(503);
-  expect(defaultRes.headers()["cache-control"]).toBe("no-store");
-  const defaultBody = await defaultRes.json();
-  expect(defaultBody.status).toBe("unavailable");
-  expect(defaultBody.classification).toBe("observed");
-  expect(defaultBody.latestStage).toBeNull();
-  expect(defaultBody.message).toMatch(/homologação/i);
-
-  await page.clock.setFixedTime(new Date("2026-11-25T02:57:00Z"));
-  await stubBaseMapAndSgb(page);
-  await page.route("**/api/hydro/observations*", async (route) => {
-    await route.fulfill({
-      status: 200,
-      json: makeHydroObservation({ status: "fresh", stageCm: 342 }),
-    });
-  });
-
-  await page.goto("/", { waitUntil: "domcontentloaded" });
-  const card = page.locator("#realtime-card");
-  await expect(card).toContainText("zero da régua e o datum do INEA ainda não foram identificados");
-  await expect(card).toContainText("equivalência entre as referências não foi estabelecida");
-  await expect(card).not.toContainText("não são equivalentes");
-});
-

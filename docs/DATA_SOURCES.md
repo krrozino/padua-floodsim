@@ -2,7 +2,7 @@
 
 Este documento registra as fontes escolhidas/candidatas e os requisitos de rastreabilidade dos dados usados pelo Pádua FloodSim.
 
-Última revisão: **2026-11-25**.
+Última revisão: **2026-12-07**.
 
 ## Regras
 
@@ -375,6 +375,17 @@ nivel_inea_4_17m -> COTA_425cm_SGB   [PROIBIDO SEM CROSSWALK VALIDADO]
 - Não há série histórica plurianual pública nem metadados de zero da régua/datum nesse endpoint.
 - Em 926 pares simultâneos de 15 min com `58790002` (`2026-11-15..2026-11-25`), com as estações em locais físicos distintos, a diferença `INEA − RHN` variou entre `+88,0 cm` e `+159,0 cm` (média `+111,02 cm`, desvio `13,95 cm`), o que não sustenta conversão direta (sem afirmar diferença de datum comprovada sem os metadados oficiais). **Decisão:** `NO-GO` para associação automática com manchas SGB; solicitação formal de histórico e zero da régua preparada em `docs/experiments/HIDROWEBSERVICE_ACCESS_REQUEST.md`.
 
+### Inspeção passiva DevTools da página oficial INEA (`2026-12-07T20:41:08Z`)
+
+Inspeção passiva única em navegador da página pública `https://alertadecheias.inea.rj.gov.br/alertadecheias/21304212020.html` (sem scraping, sem contorno de proteção, sem coleta recorrente e sem cópia de séries numéricas ao vivo para o Git):
+
+- **Resposta HTTP da página principal:** `HTTP 200` em `21304212020.html` (`ETag: "1641de-9d73c-662112ca152c0"`, `Last-Modified: Mon, 07 Dec 2026 20:36:03 GMT`, `<meta http-equiv="refresh" content="300">`, sem cabeçalho `Cache-Control`).
+- **Requisições XHR / XML:** nenhuma requisição XHR para `21304212020.xml` foi disparada pelo carregamento da página HTML.
+- **Iframes `SAMEORIGIN` renderizados (`HTTP 200`):** `hidro213042120.html` (tabela/painel da estação) e `graficos213042120.html` (gráficos Highcharts para `"Nível(metros)"` e `"Chuva (milimetros)"`).
+- **Identificação, limiares e relógio exibidos:** estação `"Santo Antônio de Pádua - rio Pomba"`, limiares `"Cota de 80%"` (**`4,00 m`**) e `"Cota de transbordamento"` (**`5,00 m`**), e carimbos em horário local BRT (`DD/MM/YYYY HH:mm`) sem sufixo explícito de fuso/offset.
+- **Console / ativos legados:** observados avisos/erros de ativos legados (mixed-content / `404`) no carregamento dos recursos da página oficial.
+- **Governança mantida:** ausência de licença aberta de redistribuição no portal; mantém-se `FLOODSIM_ENABLE_LIVE_INEA=false`, exibição exclusiva do link oficial na UI e `crosswalkValidated = false` em relação à estação `58790002` (cujos limiares próprios SGB são `2,40 m` / `2,75 m` / `3,10 m`, jamais `4,00 m` / `5,00 m`).
+
 ---
 
 ## 8. ANA
@@ -392,6 +403,12 @@ A ANA também é citada pelo estudo de 2024 como responsável por viabilizar a o
 - **ANA SOAP (`https://telemetriaws1.ana.gov.br/ServiceANA.asmx`):** acessível publicamente via HTTPS para `HidroInventario`, `DadosHidrometeorologicos` (chunks sequenciais de 90 dias, `15 min` em `58790002` e `58770000`, `60 min` em `58788600`) e `HidroSerieHistorica` (`tipoDados=1` diário em `58790002`, consistências `1` e `2`).
 - **ANA / SNIRH HidroWebService REST (`https://www.snirh.gov.br/hidroweb/rest/api/*` e `https://www.ana.gov.br/hidrowebservice/`):** retornaram HTTP `401` (token ausente) e HTTP `503` durante a auditoria. O credenciamento oficial exige solicitação formal via `hidro@ana.gov.br` / `telemetria@ana.gov.br` (documentada em `docs/experiments/HIDROWEBSERVICE_ACCESS_REQUEST.md`).
 - **SGB / SACE (`https://sace.sgb.gov.br/bacia_pomba/`):** apresentou reset TLS no redirecionamento durante o teste e não expôs API histórica pública verificada.
+
+### Regras operacionais e regulatórias do HidroWebService (recorte acadêmico privado)
+
+- **Manual do HidroWebService (ANA, 20/02/2026, p. 5):** o `tokenautenticacao` obtido em `/EstacoesTelemetricas/OAUth/v1` tem validade de **60 minutos**; a aplicação cliente deve gerenciar ativamente o ciclo de vida do token para evitar autenticações desnecessárias e bloqueio do IP. Na candidata de preview (`Vercel Schedules`), a sessão é selada em AES-256-GCM (`FLOODSIM_ANA_SESSION_SECRET`) no Runtime Cache regional da candidata com margem de reuso de **55 minutos** (`TOKEN_REUSE_MS`), sem armazenar o bearer em texto claro e sem retry em loop em `401` ou indisponibilidade do cache. No coletor local (`scripts/run-ana-snapshot.ts` + `lib/hydro/localSessionStore.ts`), a sessão selada (`ana-session.sealed.json`) reside exclusivamente em `FLOODSIM_LOCAL_DATA_DIR`, com coalescência *single-flight* no adaptador (`lib/hydro/providers/anaAdapter.ts`), reautenticação única em `401`, falha fechada em `403`, backoff limitado em `429`/`5xx` e suporte parametrizado a `HidroinfoanaSerieTelemetricaAdotada/v1` e `HidroinfoanaSerieTelemetricaDetalhada/v1` (com `searchDate` opcional).
+- **Cadência local e separação do arquivo SQLite:** o coletor local opera desacoplado do navegador em cadência nominal de **15 minutos** com teto diário de **96 consultas/dia** (`ANA_MAX_DAILY_QUERIES`), mantendo a janela operacional móvel de 24 h (`atual.json`) separada do arquivo histórico local (`collector_archive.sqlite` via `node:sqlite`, armazenado somente em `FLOODSIM_LOCAL_DATA_DIR`, nunca dentro do diretório do snapshot nem no Git).
+- **Resolução ANA nº 225, de 6 de dezembro de 2024 (arts. 22–25):** define a base nacional de dados hidrológicos (integrante do SNIRH) mantida pela ANA para recepcionar dados da Rede Hidrometeorológica Nacional (RHN), executar consistência e controle de qualidade, seguir padrões de intercâmbio, preservar e disponibilizar séries tempestivamente. O uso no painel **Rio Agora** restringe-se ao recorte acadêmico privado da estação `58790002` (Santo Antônio de Pádua II, operada com participação do SGB-CPRM conforme o estudo SGB de 2024), com atribuição explícita à `ANA HidroWebService`.
 
 ---
 
@@ -505,7 +522,7 @@ Consolidado em [`docs/research/HISTORICAL_FLOOD_CATALOG.md`](research/HISTORICAL
   - *Relatório Anual SAH-Pomba 2022* (`doc/22818`, `2.717.091` B, `SHA-256: 8318866fa7bcd3d768aab18d69075302e74f31ff727f169d79918f8414b37b21`) — `246 horas` acima de `310 cm` nos eventos de jan–fev/2022.
   - *Relatório Anual SAH-Pomba 2021* (`doc/22485`) — Tabela 1 identifica a estação 58790002, segundo a revisão independente. Acesso direto na Cloud bloqueado (HTTP 403), sem hash ou tamanho obtidos nesta rodada. [Relatório 2021](https://rigeo.sgb.gov.br/jspui/bitstream/doc/22485/3/RELAT%C3%93RIO_ANUAL_2021_POMBA.pdf)
 - **Decretos Municipais de Situação de Emergência / Gabinete de Crise (Prefeitura de Santo Antônio de Pádua — `official_reference`):**
-  - Decreto nº `007/2020`, de `25/01/2020` — art. 1º, p. 1, identifica bairros atingidos e declara situação de emergência por inundação, segundo a revisão independente. Acesso direto na Cloud bloqueado (HTTP 403), sem hash ou tamanho obtidos nesta rodada. [Decreto nº 007/2020](https://www.santoantoniodepadua.rj.gov.br/portal/arquivo/2/2020/01-janeiro/decreto_no_007-20_.pdf)
+  - Decreto nº `007/2020`, de `25/01/2020` — art. 1º, p. 1, identifica bairros atingidos e declara situação de emergência por inundação, segundo a revisão independente. A auditoria anterior na Cloud registrou HTTP 403. Em 06/12/2026, a coordenação conferiu a identificação do ato e obteve HTTP 200 com tipo PDF no mesmo endereço. A aplicação publica a citação e o link municipal. [Decreto nº 007/2020](https://www.santoantoniodepadua.rj.gov.br/portal/arquivo/2/2020/01-janeiro/decreto_no_007-20_.pdf) · [Verificação na #52](https://github.com/krrozino/padua-floodsim/issues/52#issuecomment-7461121516)
   - Decreto nº `004`, de `11/01/2022` (`281.302` B, `SHA-256: 0e0941a932ec64ec5305a658179820b10338888a8f7b27d373128b16676bb28d`);
   - Decreto nº `002/2023`, de `08/01/2023` (`532.145` B, `SHA-256: 40a2d47cfce62de18db4e87acfb973fce83461d2cd79667ff5fec75e5f8033ac`);
   - Decreto nº `025`, de `04/03/2026` (`205.352` B, `SHA-256: 78ee72e5dc9bef04bd4e2664f59d6d3fcc311f294a45f9b4431c6220b3bba005`, protocolo federal S2ID `RJ-F-3304706-12100-20260226`, confirmando `6,31 m` às `14:15 BRT` de `28/02/2026` = `17:15 GMT` na planilha INEA).

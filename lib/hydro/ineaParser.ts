@@ -14,6 +14,10 @@ import {
   parseBrazilLocalDateTime,
   parseRainMm,
 } from "./normalize.ts";
+import {
+  deriveObservationState,
+  validateRainfallRecord,
+} from "./temporalContract.ts";
 
 export const INEA_INSTITUTION =
   "INEA — Instituto Estadual do Ambiente (Alerta de Cheias)";
@@ -88,6 +92,7 @@ interface ParsedXmlRow {
     rawValue: string;
     rainMm: number | null;
     flag?: HydroQualityFlag;
+    conflicting?: boolean;
   }>;
   signature: string;
 }
@@ -102,11 +107,21 @@ function decodeXmlText(value: string): string {
     .trim();
 }
 
-function extractTagText(block: string, tagName: string): string | null {
-  const pattern = new RegExp(`<${tagName}\\b[^>]*>([\\s\\S]*?)</${tagName}>`, "i");
+function extractTagMatch(
+  block: string,
+  tagName: string,
+): { attrs: string; text: string } | null {
+  const pattern = new RegExp(`<${tagName}\\b([^>]*)>([\\s\\S]*?)</${tagName}>`, "i");
   const match = pattern.exec(block);
   if (!match) return null;
-  return decodeXmlText(match[1]);
+  return {
+    attrs: match[1] ?? "",
+    text: decodeXmlText(match[2]),
+  };
+}
+
+function extractTagText(block: string, tagName: string): string | null {
+  return extractTagMatch(block, tagName)?.text ?? null;
 }
 
 function addFlag(set: Set<HydroQualityFlag>, flag: HydroQualityFlag | undefined) {
@@ -133,6 +148,7 @@ function buildNonOperationalResponse(args: {
   publicPageUrl: string;
   qualityFlags: HydroQualityFlag[];
   message: string;
+  sourceReachable?: boolean;
 }): HydroMonitoringResponse {
   return {
     schemaVersion: "1.0",
@@ -143,6 +159,15 @@ function buildNonOperationalResponse(args: {
     station: buildStationMetadata(args.sourceUrl, args.publicPageUrl),
     measuredAt: null,
     retrievedAt: args.retrievedAtIso,
+    publishedAt: null,
+    observationState: deriveObservationState({
+      status: args.status,
+      sourceOffset: "-03:00",
+      hasMeasurements: false,
+      timezoneConfirmed: true,
+      sourceReachable: args.sourceReachable,
+    }),
+    timezoneConfirmed: true,
     ageMinutes: null,
     freshnessPolicy: {
       expectedCadenceMinutes: INEA_FRESHNESS_POLICY.expectedCadenceMinutes,
@@ -320,16 +345,27 @@ export function parseIneaStationXml(
     const rainSignatureParts: string[] = [];
 
     for (const field of RAIN_FIELDS) {
-      const rawRain = extractTagText(block, field.tag);
-      if (rawRain === null) continue;
+      const tagMatch = extractTagMatch(block, field.tag);
+      if (tagMatch === null) continue;
+      const rawRain = tagMatch.text;
+      const inlineConflicting =
+        /conflicting_rainfall/i.test(tagMatch.attrs) ||
+        /conflicting_rainfall/i.test(rawRain);
       const rainParsed = parseRainMm(rawRain, rainUnit);
+      const validatedRain = validateRainfallRecord({
+        rainMm: rainParsed.rainMm,
+        windowMinutes: field.windowMinutes,
+        coverageKnown: true,
+        conflicting: inlineConflicting,
+      });
       rainByWindow.push({
         window: field.window,
         windowMinutes: field.windowMinutes,
         label: field.label,
         rawValue: rawRain,
-        rainMm: rainParsed.rainMm,
-        flag: rainParsed.flag,
+        rainMm: inlineConflicting ? null : validatedRain.rainMm,
+        flag: inlineConflicting ? "malformed_payload" : rainParsed.flag,
+        conflicting: inlineConflicting,
       });
       rainSignatureParts.push(`${field.window}:${rawRain.trim()}`);
     }
@@ -371,9 +407,11 @@ export function parseIneaStationXml(
     (a, b) => b.measuredAtMs - a.measuredAtMs || a.index - b.index,
   );
 
-  // Deduplicate idempotently by measuredAt; fail closed if newest timestamp has conflicting stage values.
+  // Deduplicate idempotently by measuredAt; fail closed if newest timestamp has conflicting stage values,
+  // and reject conflicting rainfall values across duplicate timestamps without choosing first/last.
   const deduplicated: ParsedXmlRow[] = [];
   const byTimestamp = new Map<string, ParsedXmlRow>();
+  const conflictingRainByTimestamp = new Map<string, Set<RainWindowKey>>();
   const newestTimestamp = sortedDesc[0].measuredAt;
 
   for (const row of sortedDesc) {
@@ -397,6 +435,25 @@ export function parseIneaStationXml(
         message:
           "Leituras conflitantes para o mesmo instante mais recente no XML do INEA.",
       });
+    }
+
+    for (const rainItem of row.rainByWindow) {
+      const existingRain = existing.rainByWindow.find(
+        (candidate) => candidate.window === rainItem.window,
+      );
+      if (
+        existingRain &&
+        (existingRain.rainMm !== rainItem.rainMm ||
+          existingRain.conflicting ||
+          rainItem.conflicting)
+      ) {
+        let conflictSet = conflictingRainByTimestamp.get(row.measuredAt);
+        if (!conflictSet) {
+          conflictSet = new Set<RainWindowKey>();
+          conflictingRainByTimestamp.set(row.measuredAt, conflictSet);
+        }
+        conflictSet.add(rainItem.window);
+      }
     }
   }
 
@@ -434,6 +491,7 @@ export function parseIneaStationXml(
         qualityFlags: Array.from(globalFlags),
         message:
           "Estação INEA sem leitura válida de nível disponível na série recebida.",
+        sourceReachable: true,
       });
     }
     fellBackToOlderValidStage = true;
@@ -456,12 +514,27 @@ export function parseIneaStationXml(
   );
   const recentTrend = computeRecentStageTrend(validStagesForTrend);
 
+  const selectedConflictingWindows = conflictingRainByTimestamp.get(
+    selectedRow.measuredAt,
+  );
   const rainfall: RainObservationRecord[] = selectedRow.rainByWindow.map(
     (rain) => {
       const rainFlags: HydroQualityFlag[] = [];
+      const duplicateConflict =
+        selectedConflictingWindows?.has(rain.window) === true;
+      const validated = validateRainfallRecord({
+        rainMm: rain.rainMm,
+        windowMinutes: rain.windowMinutes,
+        coverageKnown: true,
+        conflicting: Boolean(rain.conflicting || duplicateConflict),
+      });
       if (rain.flag) {
         rainFlags.push(rain.flag);
         addFlag(globalFlags, rain.flag);
+      }
+      if (duplicateConflict && !rainFlags.includes("duplicate")) {
+        rainFlags.push("duplicate");
+        addFlag(globalFlags, "duplicate");
       }
       return {
         classification: "observed",
@@ -473,7 +546,7 @@ export function parseIneaStationXml(
         label: rain.label,
         measuredAt: selectedRow.measuredAt,
         retrievedAt: retrievedAtIso,
-        rainMm: rain.rainMm,
+        rainMm: validated.accepted ? validated.rainMm : null,
         unitOriginal: "mm",
         rawValue: rain.rawValue,
         qualityFlags: rainFlags,
@@ -505,6 +578,14 @@ export function parseIneaStationXml(
     station: stationMeta,
     measuredAt: selectedRow.measuredAt,
     retrievedAt: retrievedAtIso,
+    publishedAt: null,
+    observationState: deriveObservationState({
+      status,
+      sourceOffset: "-03:00",
+      hasMeasurements: true,
+      timezoneConfirmed: true,
+    }),
+    timezoneConfirmed: true,
     ageMinutes: freshness.ageMinutes,
     freshnessPolicy: {
       expectedCadenceMinutes: INEA_FRESHNESS_POLICY.expectedCadenceMinutes,

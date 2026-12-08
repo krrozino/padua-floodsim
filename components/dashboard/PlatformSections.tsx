@@ -1,11 +1,11 @@
 "use client";
 
-import { HydroMonitoringCard } from "@/components/monitoring/HydroMonitoringCard";
+import { AnaRiverCard } from "@/components/monitoring/AnaRiverCard";
+import { ANA_SOURCE, ANA_STATION_ID, ANA_STATION_NAME } from "@/lib/hydro/anaContract";
 import {
   HYDRO_STATIONS,
   formatStationIdentifiers,
 } from "@/lib/hydro/stations";
-import type { HydroMonitoringState } from "@/lib/hydro/useHydroMonitoring";
 import { SGB_AREA_METHOD_ID, formatHectares } from "@/lib/sgb/area";
 import {
   SGB_AREA_SNAPSHOT_BY_LEVEL,
@@ -24,10 +24,8 @@ function formatStageMeters(levelCm: number): string {
 }
 
 export function MonitoringSection({
-  monitoring,
   onGoToMap,
 }: Readonly<{
-  monitoring: HydroMonitoringState;
   onGoToMap: () => void;
 }>) {
   return (
@@ -40,9 +38,9 @@ export function MonitoringSection({
           <div>
             <h2 id="monitoring-page-title">Monitoramento do Rio Pomba</h2>
             <p>
-              Acompanhamento hidrológico observado a partir de estação oficial do
-              INEA em Santo Antônio de Pádua e inventário das estações catalogadas
-              na bacia local.
+              Leituras da estação Santo Antônio de Pádua II (RHN 58790002),
+              coletor local desacoplado (15 min · teto de 96 consultas/dia) e
+              inventário das estações da bacia local.
             </p>
           </div>
           <button
@@ -62,10 +60,7 @@ export function MonitoringSection({
 
         <div className="monitoring-layout">
           <div className="monitoring-primary">
-            <HydroMonitoringCard
-              monitoring={monitoring}
-              id="monitoring-section-card"
-            />
+            <AnaRiverCard id="monitoring-section-card" />
           </div>
 
           <div className="monitoring-secondary">
@@ -215,61 +210,71 @@ export function DataSourcesSection({
 
           <article className="card">
             <div className="card-heading">
-              <strong>2. Monitoramento hidrológico — INEA-RJ</strong>
-              <span
-                className="data-origin-badge observed"
-                data-classification="observed"
-              >
-                Dado observado
-              </span>
+              <strong>2. Rio Agora — {ANA_SOURCE}</strong>
             </div>
             <p className="section-lead">
-              Leituras telemétricas de nível e chuva publicadas pelo Sistema
-              Alerta de Cheias do Instituto Estadual do Ambiente (INEA-RJ).
+              Série telemétrica de nível do Rio Pomba, em metros, na estação {ANA_STATION_NAME} ({ANA_STATION_ID}).
             </p>
             <dl className="meta-list">
               <div>
-                <dt>Estação integrada</dt>
+                <dt>Endpoints e contrato temporal</dt>
                 <dd>
-                  Santo Antônio de Pádua — INEA 213042120 · ANA FLU 58774000 ·
-                  ANA PLU 2141094
+                  Suporte a <code>HidroinfoanaSerieTelemetricaAdotada/v1</code> e{" "}
+                  <code>HidroinfoanaSerieTelemetricaDetalhada/v1</code>, com
+                  conversão de centímetros para metros e separação explícita de{" "}
+                  <code>measuredAt</code>, <code>sourceUpdatedAt</code>,{" "}
+                  <code>retrievedAt</code> e <code>publishedAt</code>.
                 </dd>
               </div>
               <div>
-                <dt>Coordenadas (WGS84)</dt>
-                <dd>-21,51122, -42,20767 (~6 km a montante do centro urbano)</dd>
-              </div>
-              <div>
-                <dt>Cadência e atualização</dt>
+                <dt>Janela, coletor local e arquivo</dt>
                 <dd>
-                  Medições a cada 15 min; leituras com mais de 45 min são
-                  sinalizadas como desatualizadas.
+                  Últimas 24 h no snapshot operacional (<code>atual.json</code>). O
+                  painel consulta a série a cada 5 min sem disparar coleta no
+                  servidor; o coletor local desacoplado opera em cadência de
+                  15 min (máximo de 96 consultas/dia) e grava janelas estendidas
+                  em <code>collector_archive.sqlite</code> apenas quando
+                  configurado e autorizado (<code>crosswalkValidated = false</code>).
                 </dd>
               </div>
               <div>
-                <dt>Limitação de referência</dt>
+                <dt>Horários e fuso da fonte</dt>
                 <dd>
-                  Zero da régua e datum vertical ainda não confirmados
-                  institucionalmente; leitura independente das manchas SGB.
+                  Medição e consulta à fonte são informadas separadamente, em
+                  horário de Brasília quando confirmado; sem confirmação do fuso
+                  de origem, preserva-se o relógio da fonte sem fabricar UTC.
+                </dd>
+              </div>
+              <div>
+                <dt>Referência documental legada e auditoria passiva INEA</dt>
+                <dd>
+                  Alerta de Cheias INEA, estação Santo Antônio de Pádua
+                  (INEA 213042120 / ANA FLU 58774000 / ANA PLU 2141094). Inspeção
+                  passiva em 2026-12-07T20:41:08Z confirmou página HTML com dois
+                  iframes SAMEORIGIN (<code>hidro213042120.html</code> e{" "}
+                  <code>graficos213042120.html</code>), limiares próprios (4,00 m /
+                  5,00 m, não aplicáveis à 58790002) e ausência de licença
+                  aberta de redistribuição — coleta ao vivo mantida desativada (
+                  <code>FLOODSIM_ENABLE_LIVE_INEA=false</code>).
                 </dd>
               </div>
             </dl>
             <div className="inline-links">
               <a
                 className="source-link"
+                href="https://www.ana.gov.br/hidrowebservice/swagger-ui/index.html"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Documentação ANA HidroWebService ↗
+              </a>
+              <a
+                className="source-link"
                 href="https://alertadecheias.inea.rj.gov.br/alertadecheias/21304212020.html"
                 target="_blank"
                 rel="noreferrer"
               >
-                Página oficial da estação (INEA) ↗
-              </a>
-              <a
-                className="source-link"
-                href="https://alertadecheias.inea.rj.gov.br/"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Portal Alerta de Cheias INEA ↗
+                Página oficial da estação legada (INEA) ↗
               </a>
             </div>
           </article>
@@ -546,8 +551,8 @@ export function AboutMethodologySection({
             <p>
               A plataforma reúne em um único ambiente os cenários oficiais de
               mancha de inundação publicados pelo Serviço Geológico do Brasil
-              (SGB/CPRM, 2024), o monitoramento observado da estação do INEA e a
-              área geodésica derivada de cada cenário carregado.
+              (SGB/CPRM, 2024), o Rio Agora com a série da ANA e a área geodésica
+              derivada de cada cenário carregado.
             </p>
           </article>
 
@@ -564,18 +569,18 @@ export function AboutMethodologySection({
           </article>
 
           <article className="card">
-            <h3>Separação entre monitoramento INEA e manchas SGB</h3>
+            <h3>Independência entre Rio Agora e cenários SGB</h3>
             <p>
-              O nível observado do INEA (estação 213042120 / ANA FLU 58774000) é
-              exibido de forma estritamente independente da seleção de cenários
-              do SGB (estação RHN 58790002).
+              O Rio Agora usa a série {ANA_SOURCE} da estação {ANA_STATION_NAME}{" "}
+              ({ANA_STATION_ID}). Mesmo com o código da estação citado pelo SGB,
+              a cota exibida não seleciona nem altera automaticamente as manchas.
+              Qualquer associação exige verificar a régua, o datum vertical e a
+              compatibilidade com a referência do estudo.
             </p>
             <p>
-              As duas estações ficam em seções físicas distintas do Rio Pomba
-              (~6 km de distância) e o zero da régua e o datum vertical da
-              estação INEA ainda não foram confirmados institucionalmente. Por
-              rigor científico, nenhuma conversão automática é aplicada entre
-              elas sem validação comprovada.
+              O INEA 213042120 (ANA FLU 58774000) fica em outra seção do Rio
+              Pomba e permanece como referência documental legada. Cada fonte
+              mantém sua própria referência de nível.
             </p>
           </article>
 
