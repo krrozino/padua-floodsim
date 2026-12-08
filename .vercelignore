@@ -34,7 +34,12 @@ scripts/build-academic-test.mjs
 scripts/verify-academic-test.mjs
 scripts/research/**
 academic-test/**
-tests/**
+tests/unit/**
+tests/research/**
+tests/*.spec.ts
+tests/fixtures/offline-map.ts
+tests/fixtures/hydro/inea-213042120-synthetic.xml
+tests/fixtures/hydro/read-only-runtime.cjs
 test-results/**
 playwright-report/**
 playwright*.config.ts
