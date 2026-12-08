@@ -2785,9 +2785,9 @@ a {
 
 .history-timeline-item {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr);
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
+  min-width: 0;
 }
 
 .history-timeline-marker {
@@ -2833,6 +2833,7 @@ a {
 
 .history-event-card {
   width: 100%;
+  min-width: 0;
   text-align: left;
   background: #ffffff;
   border: 1px solid var(--border);
@@ -2841,6 +2842,7 @@ a {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  overflow-wrap: anywhere;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
 
