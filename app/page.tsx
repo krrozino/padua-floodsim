@@ -1,11 +1,11 @@
 import { FloodDashboard } from "@/components/dashboard/FloodDashboard";
 import { isLocalHistoricalArchiveEnabled } from "@/lib/history/localArchiveCapability";
-import { projectPublicHistory } from "@/lib/history/projectPublicHistory";
+import { PUBLIC_HISTORY_SNAPSHOT } from "@/lib/history/publicHistorySnapshot";
 
 export default function Home() {
   return (
     <FloodDashboard
-      history={projectPublicHistory()}
+      history={PUBLIC_HISTORY_SNAPSHOT}
       localSeriesAvailable={isLocalHistoricalArchiveEnabled()}
     />
   );

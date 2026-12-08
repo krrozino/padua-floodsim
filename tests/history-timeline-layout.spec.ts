@@ -218,3 +218,54 @@ test("Histórico 2.0 facilita acesso à ficha e retorno à lista no mobile prese
   await expect(page.locator(".history-event-card")).toHaveCount(6);
   await expect(page.getByRole("button", { name: /Ir para a ficha/ })).toBeVisible();
 });
+
+test("ficha do Histórico permanece sticky e alcançável no desktop baixo (1024x450) e normal (1440x900) sem overflow", async ({ page }) => {
+  for (const vp of [
+    { width: 1024, height: 450 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(vp);
+    await page.route("**/api/sgb/flood?*", (route) =>
+      route.fulfill({ json: syntheticSgbPayload(425) }),
+    );
+    await page.goto("/#historico", { waitUntil: "domcontentloaded" });
+
+    const detail = page.locator(".history-detail-column");
+    const timeline = page.locator(".history-timeline-column");
+    await expect(detail).toBeVisible();
+    await expect(timeline).toBeVisible();
+
+    // Scroll onto the timeline grid so sticky engages at top: 82px
+    const gridTop = await page.evaluate(() => {
+      const el = document.querySelector(".history-master-detail");
+      return el ? el.getBoundingClientRect().top + window.scrollY : 0;
+    });
+    await page.evaluate((y) => window.scrollTo(0, y), Math.max(0, gridTop - 40));
+    const topBefore = (await detail.boundingBox())!.y;
+    await page.evaluate((y) => window.scrollTo(0, y), Math.max(0, gridTop + 140));
+    const topAfter = (await detail.boundingBox())!.y;
+
+    expect(topBefore, `sticky top before scroll in ${vp.width}x${vp.height}`).toBeGreaterThanOrEqual(70);
+    expect(topBefore, `sticky top before scroll in ${vp.width}x${vp.height}`).toBeLessThanOrEqual(92);
+    expect(topAfter, `sticky top after +180px scroll in ${vp.width}x${vp.height}`).toBeGreaterThanOrEqual(70);
+    expect(topAfter, `sticky top after +180px scroll in ${vp.width}x${vp.height}`).toBeLessThanOrEqual(92);
+
+    const layoutCheck = await page.evaluate(() => {
+      const detailEl = document.querySelector(".history-detail-column");
+      return {
+        docOverflow: document.documentElement.scrollWidth > window.innerWidth,
+        detailHeight: detailEl ? detailEl.getBoundingClientRect().height : 0,
+        viewportHeight: window.innerHeight,
+      };
+    });
+    expect(layoutCheck.docOverflow, `no horizontal overflow in ${vp.width}x${vp.height}`).toBe(false);
+    expect(layoutCheck.detailHeight, `detail column fits viewport in ${vp.width}x${vp.height}`).toBeLessThanOrEqual(
+      layoutCheck.viewportHeight - 60,
+    );
+
+    // Keyboard focus can reach the export button inside the detail panel without trapping
+    const exportBtn = detail.getByRole("button", { name: /Baixar ficha/i });
+    await exportBtn.focus();
+    await expect(exportBtn).toBeFocused();
+  }
+});

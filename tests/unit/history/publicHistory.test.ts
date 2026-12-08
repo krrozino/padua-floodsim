@@ -3,6 +3,7 @@ import test from "node:test";
 import { HISTORICAL_FLOOD_EVENTS, PROVENANCE_ARTIFACTS } from "../../../lib/history/catalog.ts";
 import { isLocalHistoricalArchiveEnabled } from "../../../lib/history/localArchiveCapability.ts";
 import { projectPublicHistory } from "../../../lib/history/projectPublicHistory.ts";
+import { PUBLIC_HISTORY_SNAPSHOT } from "../../../lib/history/publicHistorySnapshot.ts";
 import {
   formatCivilDatePtBr,
   formatCivilDateRangePtBr,
@@ -182,4 +183,18 @@ test("capacidade server-side de acervo local falha fechado na Vercel ou sem dire
     }),
     true,
   );
+});
+
+test("snapshot público estático coincide com projectPublicHistory e omite campos restritos", () => {
+  assert.deepEqual(PUBLIC_HISTORY_SNAPSHOT, projectPublicHistory());
+  const serialized = JSON.stringify(PUBLIC_HISTORY_SNAPSHOT);
+  for (const forbidden of [
+    "peakStageCm",
+    "peakTimestamp",
+    "peakDischargeM3s",
+    "photoAttribution",
+    "candidateEventId",
+  ]) {
+    assert.equal(serialized.includes(forbidden), false, `Snapshot público não deve conter ${forbidden}`);
+  }
 });
