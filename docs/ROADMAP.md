@@ -33,9 +33,9 @@ MONITORAR -> PREVER -> TRADUZIR EM IMPACTO ESPACIAL
 
 A partir deste marco, previsão deixa de ser "feature avançada eventual" e passa a ser uma das frentes centrais de pesquisa, sem antecipar afirmações operacionais.
 
-## Estado consolidado em 28/11/2026
+## Estado consolidado em 08/12/2026
 
-A base `main` `b207961` inclui Histórico e mapa em foco (#60) e a revisão editorial (#61). O último estado de produção registrado no checkpoint aponta para `68a97c8`, com deploy automático desativado. A release `v0.2.0-academic` está publicada na tag `7e2c4e6`. A `v0.3.0-academic` segue proposta, sujeita à revisão científica, homologação e autorização. [Checkpoint #53](https://github.com/krrozino/padua-floodsim/issues/53#issuecomment-7242441848) · [Release v0.2.0-academic](https://github.com/krrozino/padua-floodsim/releases/tag/v0.2.0-academic)
+A `main` está em `dd1142c` (pós-`#72` Rio Agora Gen 2 e `#73` hotfix do Histórico), após Histórico e mapa em foco (`#60`), revisão editorial (`#61`), correção científica do Histórico (`#62`) e refinamentos do mapa (`#63`). A **produção** (`https://padua-floodsim.vercel.app`) está publicada e verificada em `dd1142c` (`dpl_4VRoSBQtt7tuSJ54ESdD991crLJ8`), com deploy automático desativado, coleta **ANA e INEA desativada** (`503` `no-store`, sem agenda) e séries contínuas/replay de eventos reais indisponíveis no ambiente hospedado. O **TEST acadêmico** segue isolado na branch `test-academic` (`b207961`) com pacote sintético homologado em `97d7f6f` (`dpl_Fn1YK79nD8WdUjxrSmRr5sdXMFwG`). A **prévia protegida da `#74` (Histórico 2.0)** (`4aa9cce`, `dpl_tcTRnZKpzcZdsc7ybkrqc9TbH15P`) foi homologada exclusivamente com dados sintéticos/fictícios e replay controlado, sem coletores vivos nem disponibilidade real, aguardando autorização específica para `main` e publicação. A release `v0.2.0-academic` permanece na tag `7e2c4e6` (sem nova release no GitHub para `#72`/`#73`), e a `v0.3.0-academic` segue proposta, sujeita à revisão científica, homologação e autorização. [Checkpoint #53](https://github.com/krrozino/padua-floodsim/issues/53#issuecomment-7527917327) · [PR #72](https://github.com/krrozino/padua-floodsim/pull/72#issuecomment-7520505062) · [PR #73](https://github.com/krrozino/padua-floodsim/pull/73#issuecomment-7523687971) · [PR #74](https://github.com/krrozino/padua-floodsim/pull/74#issuecomment-7525092307) · [Release v0.2.0-academic](https://github.com/krrozino/padua-floodsim/releases/tag/v0.2.0-academic)
 
 - **Contrato e skills (`docs/OBSERVATION_CONTRACT.md`, `audit-hydro-source`, `verify-hydro-observations`):** integrados na `main`.
 - **Monitoramento observado INEA (`213042120`):** integrado e testado offline; coleta ao vivo desativada por padrão no servidor (`FLOODSIM_ENABLE_LIVE_INEA=true` para ativação deliberada) até homologação operacional e confirmação institucional das permissões de consumo/armazenamento/redistribuição (#6).
@@ -52,7 +52,7 @@ A base `main` `b207961` inclui Histórico e mapa em foco (#60) e a revisão edit
 
 ## Próxima ordem de execução
 
-1. Revisar a correção científica da #52. Conferir os gates de CI, Security e SonarCloud no SHA candidato para a proposta `v0.3.0-academic` (#47, #57). Homologação, release e deploy têm decisões próprias.
+1. Preservar o estado efetivo pós-`#72`/`#73` em `main` (`dd1142c`), a correção científica do Histórico (`#62`) e o alinhamento editorial (`#53`) na composição da candidata `v0.3.0-academic` (#47, #57). Conferir CI, Security e SonarCloud no SHA candidato; integração da `#74`, homologação, release e deploy têm decisões próprias.
 2. Permissões, metadados e homologação da fonte (#6, #37); recuperar localmente os 93 arquivos brutos/processados do manifesto e reproduzir EXP-001 (#46).
 3. Congelar protocolo, executar EXP-002 (#46) e avaliar resultados e incerteza; prever 1–10h somente em pesquisa até validação.
 4. Terreno, bairros, crosswalk e validação espacial (#9, #10, #5, #7, #20) e artigo com orientação.

@@ -8,13 +8,15 @@ Plataforma acadêmica e reprodutível de **consulta hidrológica, pesquisa de pr
 
 ---
 
-## Estado atual do projeto — 28/11/2026
+## Estado atual do projeto — 08/12/2026
 
 | Frente | Estado | Referência |
 |---|---|---|
-| Código integrado | O Histórico e o mapa em foco chegaram à `main` pela #60. A #61 atualizou o plano editorial. A base da correção científica da #52 é `b207961`. | [Checkpoint #53](https://github.com/krrozino/padua-floodsim/issues/53#issuecomment-7242441848) |
-| Release acadêmica | `v0.2.0-academic` publicada no GitHub em `7e2c4e6`. A `v0.3.0-academic` é proposta e inclui a revisão científica do Histórico. | [Release v0.2.0-academic](https://github.com/krrozino/padua-floodsim/releases/tag/v0.2.0-academic) · [Changelog](CHANGELOG.md) |
-| Produção | O checkpoint registra a Vercel em `68a97c8`, anterior ao Histórico e ao mapa em foco. O deploy automático permanece desativado. | [Checkpoint #53](https://github.com/krrozino/padua-floodsim/issues/53#issuecomment-7242441848) |
+| Código integrado (`main`) | `main` está em `dd1142c` (pós-#72 Rio Agora Gen 2 e #73 hotfix do Histórico), após #60, #62 e #63. | [PR #72](https://github.com/krrozino/padua-floodsim/pull/72#issuecomment-7520505062) · [PR #73](https://github.com/krrozino/padua-floodsim/pull/73#issuecomment-7523687971) |
+| Produção (`vercel.app`) | Publicada e verificada em `dd1142c` (`dpl_4VRoSBQtt7tuSJ54ESdD991crLJ8`), com deploy automático desativado. Histórico exibe 13 eventos; coleta **ANA e INEA desativada** (`503` `no-store`, sem agenda, séries contínuas e replay de eventos reais indisponíveis). | [Checkpoint #53](https://github.com/krrozino/padua-floodsim/issues/53#issuecomment-7527917327) · [PR #73](https://github.com/krrozino/padua-floodsim/pull/73#issuecomment-7523687971) |
+| Release acadêmica | `v0.2.0-academic` publicada no GitHub em `7e2c4e6` (sem nova release para #72/#73). A `v0.3.0-academic` segue proposta, sujeita à revisão científica, homologação e autorização. | [Release v0.2.0-academic](https://github.com/krrozino/padua-floodsim/releases/tag/v0.2.0-academic) · [Changelog](CHANGELOG.md) |
+| TEST acadêmico | Branch `test-academic` em `b207961`, com pacote sintético homologado no ambiente TEST protegido em `97d7f6f` (`dpl_Fn1YK79nD8WdUjxrSmRr5sdXMFwG`), isolado da produção. | [Histórico #52](https://github.com/krrozino/padua-floodsim/issues/52) |
+| Prévia protegida (#74 · Histórico 2.0) | SHA `4aa9cce` em prévia autenticada na Vercel (`dpl_tcTRnZKpzcZdsc7ybkrqc9TbH15P`), homologada apenas com **dados sintéticos/fictícios**, histórico/replay controlado e coletores vivos/agenda desligados; sem declaração de disponibilidade real e pendente de autorização para `main` e publicação. | [PR #74](https://github.com/krrozino/padua-floodsim/pull/74#issuecomment-7525092307) |
 
 ---
 
@@ -26,7 +28,7 @@ Plataforma acadêmica e reprodutível de **consulta hidrológica, pesquisa de pr
 - **Primeira métrica espacial derivada (`derived`):** **Área da mancha selecionada** (`lib/sgb/area.ts`, método `wgs84-ellipsoidal-geodesic-union-v1`), calculada por aproximação numérica em latitude autálica no elipsoide WGS84 após união topológica (`polygon-clipping`), com subtração de anéis internos e **falha fechada estrita** para geometrias ou anéis inválidos. Validada de forma independente com `pyproj 3.8.0` / `shapely 2.2.0` nas 11 camadas reais SGB (diferença máxima `0,003 m²` / `< 0,000001%` vs. área geodésica exata de Karney WGS84; ver [`docs/research/SGB_AREA_VALIDATION_2026-11-25.md`](docs/research/SGB_AREA_VALIDATION_2026-11-25.md)).
 - **Comparação interativa de cenários SGB, consulta geográfica por ponto e curva cota × área (R02-C / #50 e R02-D / #51):** modo **Comparar cenários** (`lib/sgb/compare.ts`), consulta ponto × polígono e entre as 11 cotas sob demanda (`lib/sgb/location.ts`, `lib/sgb/crossStageQuery.ts`) e gráfico interativo das 11 cotas baseado no snapshot catalogado com hashes SHA-256 (`lib/sgb/areaCatalog.ts`, 0 requisições extras na abertura).
 - **Camada real de estações hidrológicas (`lib/hydro/stations.ts`):** exibe os pontos com coordenadas verificadas documentalmente — **INEA Santo Antônio de Pádua** (`213042120` / `ANA FLU 58774000` / `PLU 2141094`) e **INEA Ponte Paraoquena** (`ANA FLU 58789000` / `PLU 2142083`). A estação `RHN 58790002` permanece documentada e omitida da camada de pontos até resolução institucional da divergência de ~2,4 km entre os cadastros ANA e SGB.
-- **Rio Agora · ANA 58790002:** última cota e série de 24 h, com medição, consulta, fonte e fuso separados. A [operação local](docs/RIO_AGORA.md) documenta os testes sintéticos e os requisitos para ativação. O adaptador legado INEA permanece desligado por padrão.
+- **Rio Agora · ANA 58790002:** última cota e série de 24 h, com medição, consulta, fonte e fuso separados. A [operação local](docs/RIO_AGORA.md) documenta os testes sintéticos e os requisitos para ativação; em produção, a coleta **ANA e INEA permanece desativada por padrão** (`503` `no-store`, zero estações ativas e zero consultas). O adaptador legado INEA segue desligado por padrão.
 - **Pipeline científico histórico em Python (`scripts/research/hydrology/`):** aquisição controlada, controle de qualidade, detecção de flatlines, manifestos SHA-256 e suíte determinística offline. O experimento [`EXP-2026-001`](docs/experiments/EXP-2026-001-historical-hydrological-datasets.md) permanece **exploratório** (reprodução em Cloud bloqueada sem os arquivos locais originais, `BLOCKED_LOCAL_DATA`) e [`EXP-2026-002`](docs/experiments/EXP-2026-002-forecast-protocol.md) está pré-registrado e **ainda não executado**.
 
 ---
