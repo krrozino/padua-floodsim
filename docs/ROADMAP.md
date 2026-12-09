@@ -33,9 +33,9 @@ MONITORAR -> PREVER -> TRADUZIR EM IMPACTO ESPACIAL
 
 A partir deste marco, previsão deixa de ser "feature avançada eventual" e passa a ser uma das frentes centrais de pesquisa, sem antecipar afirmações operacionais.
 
-## Estado consolidado em 28/11/2026
+## Estado consolidado em 07/12/2026
 
-A base `main` `b207961` inclui Histórico e mapa em foco (#60) e a revisão editorial (#61). O último estado de produção registrado no checkpoint aponta para `68a97c8`, com deploy automático desativado. A release `v0.2.0-academic` está publicada na tag `7e2c4e6`. A `v0.3.0-academic` segue proposta, sujeita à revisão científica, homologação e autorização. [Checkpoint #53](https://github.com/krrozino/padua-floodsim/issues/53#issuecomment-7242441848) · [Release v0.2.0-academic](https://github.com/krrozino/padua-floodsim/releases/tag/v0.2.0-academic)
+A `main` inclui o Histórico e o mapa em foco (#60), a revisão editorial (#61), a correção científica de procedência e amostragem do Histórico (#62) e os refinamentos de ergonomia e acessibilidade do mapa (#63). A branch `test-academic` segue em `b207961`, e o pacote hospedado no TEST protegido é `97d7f6f`, com demonstração sintética. O último deploy de produção registrado é `68a97c8`, com deploy automático desativado. A release `v0.2.0-academic` está publicada na tag `7e2c4e6`. A `v0.3.0-academic` segue proposta, sujeita à revisão científica, homologação e autorização. [Checkpoint #53](https://github.com/krrozino/padua-floodsim/issues/53#issuecomment-7257817750) · [Release v0.2.0-academic](https://github.com/krrozino/padua-floodsim/releases/tag/v0.2.0-academic)
 
 - **Contrato e skills (`docs/OBSERVATION_CONTRACT.md`, `audit-hydro-source`, `verify-hydro-observations`):** integrados na `main`.
 - **Monitoramento observado INEA (`213042120`):** integrado e testado offline; coleta ao vivo desativada por padrão no servidor (`FLOODSIM_ENABLE_LIVE_INEA=true` para ativação deliberada) até homologação operacional e confirmação institucional das permissões de consumo/armazenamento/redistribuição (#6).
@@ -52,7 +52,7 @@ A base `main` `b207961` inclui Histórico e mapa em foco (#60) e a revisão edit
 
 ## Próxima ordem de execução
 
-1. Revisar a correção científica da #52. Conferir os gates de CI, Security e SonarCloud no SHA candidato para a proposta `v0.3.0-academic` (#47, #57). Homologação, release e deploy têm decisões próprias.
+1. Preservar a correção científica do Histórico (#62) e o mapa em foco refinado (#63) na composição da candidata `v0.3.0-academic` (#47). Conferir CI, Security e SonarCloud no SHA candidato. Homologação, release e deploy têm decisões próprias.
 2. Permissões, metadados e homologação da fonte (#6, #37); recuperar localmente os 93 arquivos brutos/processados do manifesto e reproduzir EXP-001 (#46).
 3. Congelar protocolo, executar EXP-002 (#46) e avaliar resultados e incerteza; prever 1–10h somente em pesquisa até validação.
 4. Terreno, bairros, crosswalk e validação espacial (#9, #10, #5, #7, #20) e artigo com orientação.
