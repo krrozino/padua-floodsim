@@ -15,6 +15,13 @@ test("Histórico fictício tem filtros, downloads e replay local", async ({ page
   const response = await page.goto("/");
   expect(await response!.text()).not.toMatch(archive);
   await page.getByRole("link", { name: "Histórico", exact: true }).click();
+  const kpiCards = page.getByRole("region", { name: "Indicadores do catálogo histórico" }).locator(".history-kpi-card");
+  await expect(kpiCards).toHaveCount(4);
+  await expect(kpiCards.nth(0)).toContainText("2");
+  await expect(kpiCards.nth(1)).toContainText("1");
+  await expect(kpiCards.nth(2)).toContainText("1");
+  await expect(kpiCards.nth(3)).toContainText("1999–2000");
+  await expect(page.getByRole("button", { name: /Carregar série local autorizada/i })).toHaveCount(0);
   const events = page.locator(".history-event-card");
   await expect(events).toHaveCount(2);
   await page.locator("#history-filter-station").selectOption("DEMO-B");

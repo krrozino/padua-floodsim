@@ -37,6 +37,7 @@ test("reproduz uma série ANA sintética no navegador e recusa dados observados"
 
   await selectSnapshot("synthetic_fixture");
   const viewer = page.locator(".hydrograph-viewer");
+  await expect(viewer).toContainText("Replay sintético · dados fictícios");
   await expect(viewer).toContainText("0 cm");
   await expect(viewer).toContainText("Lacunas preservadas");
   await expect(viewer.getByLabel("Cursor temporal do hidrograma")).toBeVisible();
