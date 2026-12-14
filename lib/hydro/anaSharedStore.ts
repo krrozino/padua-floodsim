@@ -16,6 +16,7 @@ import {
 } from "./anaContract.ts";
 import {
   ANA_MAX_DAILY_QUERIES,
+  AnaLeaseLostError,
   AnaSharedStoreUnavailableError,
   type AnaScheduleCoordinatorStatus,
   type AnaSharedMeasurementStore,
@@ -37,9 +38,11 @@ function openSqliteDatabase(path: string): DatabaseSync {
       PRAGMA synchronous = NORMAL;
 
       CREATE TABLE IF NOT EXISTS ana_budget_daily (
-        utc_date TEXT PRIMARY KEY,
+        utc_date TEXT NOT NULL,
+        classification TEXT NOT NULL,
         query_count INTEGER NOT NULL,
-        updated_at_utc TEXT NOT NULL
+        updated_at_utc TEXT NOT NULL,
+        PRIMARY KEY (utc_date, classification)
       );
 
       CREATE TABLE IF NOT EXISTS ana_executions (
@@ -51,6 +54,16 @@ function openSqliteDatabase(path: string): DatabaseSync {
         finished_at_utc TEXT
       );
 
+      CREATE TABLE IF NOT EXISTS ana_leases (
+        channel_key TEXT PRIMARY KEY,
+        owner_execution_id TEXT NOT NULL,
+        acquired_at_utc TEXT NOT NULL,
+        expires_at_utc TEXT NOT NULL,
+        last_success_at_utc TEXT,
+        collector_status TEXT NOT NULL,
+        last_error_code TEXT
+      );
+
       CREATE TABLE IF NOT EXISTS ana_observations (
         provider TEXT NOT NULL,
         station_id TEXT NOT NULL,
@@ -60,7 +73,7 @@ function openSqliteDatabase(path: string): DatabaseSync {
         source_offset TEXT NOT NULL,
         classification TEXT NOT NULL,
         retrieved_at_utc TEXT NOT NULL,
-        PRIMARY KEY (provider, station_id, measured_at_utc)
+        PRIMARY KEY (provider, station_id, classification, measured_at_utc)
       );
 
       CREATE INDEX IF NOT EXISTS idx_ana_observations_lookup
@@ -92,7 +105,9 @@ function runImmediate<T>(db: DatabaseSync, fn: () => T): T {
     } catch {
       // Ignore rollback errors if transaction was not active
     }
-    if (error instanceof AnaSharedStoreUnavailableError) throw error;
+    if (error instanceof AnaSharedStoreUnavailableError || error instanceof AnaLeaseLostError) {
+      throw error;
+    }
     throw new AnaSharedStoreUnavailableError(
       error instanceof Error ? error.message : "ANA SQLite transaction failed",
     );
@@ -130,6 +145,97 @@ export function createSqliteAnaSharedStore(options: {
 
   return {
     isAtomicBackend: true,
+
+    async acquireLease({ channelKey, executionId, ttlMs, cadenceMs }) {
+      if (!channelKey || !executionId || !Number.isFinite(ttlMs) || ttlMs <= 0) {
+        throw new Error("ANA lease parameters invalid");
+      }
+      return runImmediate(db, () => {
+        const currentMs = now();
+        const currentIso = new Date(currentMs).toISOString();
+        const expiresIso = new Date(currentMs + ttlMs).toISOString();
+        const existing = db
+          .prepare(
+            "SELECT owner_execution_id, expires_at_utc, last_success_at_utc FROM ana_leases WHERE channel_key = ?",
+          )
+          .get(channelKey) as
+          | {
+              owner_execution_id?: string;
+              expires_at_utc?: string;
+              last_success_at_utc?: string | null;
+            }
+          | undefined;
+
+        if (existing?.last_success_at_utc && cadenceMs > 0) {
+          const elapsed = currentMs - Date.parse(existing.last_success_at_utc);
+          if (elapsed >= 0 && elapsed < cadenceMs) {
+            return { acquired: false, reason: "cadence" as const };
+          }
+        }
+
+        if (
+          existing?.owner_execution_id &&
+          existing.owner_execution_id !== "" &&
+          existing.expires_at_utc &&
+          Date.parse(existing.expires_at_utc) > currentMs
+        ) {
+          return {
+            acquired: false,
+            reason: "lease_held" as const,
+            owner: existing.owner_execution_id,
+          };
+        }
+
+        db.prepare(`
+          INSERT INTO ana_leases (
+            channel_key, owner_execution_id, acquired_at_utc, expires_at_utc,
+            last_success_at_utc, collector_status, last_error_code
+          ) VALUES (?, ?, ?, ?, NULL, 'running', NULL)
+          ON CONFLICT(channel_key) DO UPDATE SET
+            owner_execution_id = excluded.owner_execution_id,
+            acquired_at_utc = excluded.acquired_at_utc,
+            expires_at_utc = excluded.expires_at_utc,
+            collector_status = 'running'
+        `).run(channelKey, executionId, currentIso, expiresIso);
+
+        setMeta(db, "last_run_at_utc", currentIso);
+        setMeta(db, "last_execution_id", executionId);
+        return { acquired: true as const };
+      });
+    },
+
+    async releaseLease({ channelKey, executionId, outcome, errorCode }) {
+      runImmediate(db, () => {
+        const currentIso = new Date(now()).toISOString();
+        const existing = db
+          .prepare("SELECT owner_execution_id FROM ana_leases WHERE channel_key = ?")
+          .get(channelKey) as { owner_execution_id?: string } | undefined;
+
+        if (!existing || existing.owner_execution_id !== executionId) {
+          throw new AnaLeaseLostError();
+        }
+
+        const code = outcome === "ok" ? null : (errorCode ?? outcome);
+        db.prepare(`
+          UPDATE ana_leases
+          SET owner_execution_id = '',
+              expires_at_utc = ?,
+              last_success_at_utc = CASE WHEN ? = 'ok' THEN ? ELSE last_success_at_utc END,
+              collector_status = ?,
+              last_error_code = ?
+          WHERE channel_key = ? AND owner_execution_id = ?
+        `).run(currentIso, outcome, currentIso, outcome, code, channelKey, executionId);
+
+        setMeta(db, "collector_status", outcome);
+        if (outcome === "ok") {
+          setMeta(db, "last_success_at_utc", currentIso);
+          setMeta(db, "last_error_code", "");
+        } else {
+          setMeta(db, "last_failure_at_utc", currentIso);
+          setMeta(db, "last_error_code", code ?? outcome);
+        }
+      });
+    },
 
     async claimExecution(executionId: string, utcDate: string) {
       if (!executionId || typeof executionId !== "string") {
@@ -180,7 +286,7 @@ export function createSqliteAnaSharedStore(options: {
       });
     },
 
-    async reserveDataQuery(utcDate: string, cap: number) {
+    async reserveDataQuery(utcDate: string, cap: number, classification: AnaMode = "observed") {
       if (
         !/^\d{4}-\d{2}-\d{2}$/.test(utcDate) ||
         !Number.isSafeInteger(cap) ||
@@ -191,8 +297,8 @@ export function createSqliteAnaSharedStore(options: {
       }
       return runImmediate(db, () => {
         const row = db
-          .prepare("SELECT query_count FROM ana_budget_daily WHERE utc_date = ?")
-          .get(utcDate) as { query_count?: number } | undefined;
+          .prepare("SELECT query_count FROM ana_budget_daily WHERE utc_date = ? AND classification = ?")
+          .get(utcDate, classification) as { query_count?: number } | undefined;
         const current = typeof row?.query_count === "number" ? row.query_count : 0;
         if (current >= cap) {
           return { allowed: false, count: current, cap };
@@ -200,21 +306,25 @@ export function createSqliteAnaSharedStore(options: {
         const next = current + 1;
         const timestamp = new Date(now()).toISOString();
         db.prepare(`
-          INSERT INTO ana_budget_daily (utc_date, query_count, updated_at_utc)
-          VALUES (?, ?, ?)
-          ON CONFLICT(utc_date) DO UPDATE SET
+          INSERT INTO ana_budget_daily (utc_date, classification, query_count, updated_at_utc)
+          VALUES (?, ?, ?, ?)
+          ON CONFLICT(utc_date, classification) DO UPDATE SET
             query_count = excluded.query_count,
             updated_at_utc = excluded.updated_at_utc
-        `).run(utcDate, next, timestamp);
+        `).run(utcDate, classification, next, timestamp);
         return { allowed: true, count: next, cap };
       });
     },
 
-    async getStatus(utcDate: string, cap: number): Promise<AnaScheduleCoordinatorStatus> {
+    async getStatus(
+      utcDate: string,
+      cap: number,
+      classification: AnaMode = "observed",
+    ): Promise<AnaScheduleCoordinatorStatus> {
       try {
         const row = db
-          .prepare("SELECT query_count FROM ana_budget_daily WHERE utc_date = ?")
-          .get(utcDate) as { query_count?: number } | undefined;
+          .prepare("SELECT query_count FROM ana_budget_daily WHERE utc_date = ? AND classification = ?")
+          .get(utcDate, classification) as { query_count?: number } | undefined;
         const rawStatus = getMeta(db, "collector_status");
         const collectorStatus: AnaScheduleCoordinatorStatus["collectorStatus"] =
           rawStatus === "ok" || rawStatus === "error" || rawStatus === "budget_exhausted"
@@ -240,7 +350,7 @@ export function createSqliteAnaSharedStore(options: {
       }
     },
 
-    async saveSnapshot(snapshot: AnaSnapshot) {
+    async saveSnapshot(snapshot: AnaSnapshot, fencing?: { channelKey: string; executionId: string }) {
       if (!isAnaSnapshot(snapshot)) {
         throw new Error("ANA snapshot rejected");
       }
@@ -251,6 +361,22 @@ export function createSqliteAnaSharedStore(options: {
       );
 
       return runImmediate(db, () => {
+        if (fencing) {
+          const lease = db
+            .prepare("SELECT owner_execution_id, expires_at_utc FROM ana_leases WHERE channel_key = ?")
+            .get(fencing.channelKey) as
+            | { owner_execution_id?: string; expires_at_utc?: string }
+            | undefined;
+          if (
+            !lease ||
+            lease.owner_execution_id !== fencing.executionId ||
+            !lease.expires_at_utc ||
+            Date.parse(lease.expires_at_utc) <= now()
+          ) {
+            throw new AnaLeaseLostError();
+          }
+        }
+
         const metaKey = `last_retrieved_at_utc:${snapshot.classification}`;
         if (!hasEligible) {
           const minWindowIso = new Date(minEligibleMs).toISOString();
@@ -277,11 +403,10 @@ export function createSqliteAnaSharedStore(options: {
             provider, station_id, measured_at_utc, updated_at_utc,
             stage_m, source_offset, classification, retrieved_at_utc
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(provider, station_id, measured_at_utc) DO UPDATE SET
+          ON CONFLICT(provider, station_id, classification, measured_at_utc) DO UPDATE SET
             updated_at_utc = excluded.updated_at_utc,
             stage_m = excluded.stage_m,
             source_offset = excluded.source_offset,
-            classification = excluded.classification,
             retrieved_at_utc = excluded.retrieved_at_utc
           WHERE COALESCE(excluded.updated_at_utc, '') >= COALESCE(ana_observations.updated_at_utc, '')
         `);

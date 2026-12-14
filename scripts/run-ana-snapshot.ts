@@ -369,6 +369,101 @@ export async function runCollectorCli(
   const opts = parseCollectorArgs(argv, env);
   const now = overrides?.now ?? Date.now;
 
+
+  const argSet = new Set(argv);
+  const sharedStorePath = resolveAnaSharedStorePath(env);
+  if (
+    argSet.has("--observed") &&
+    argSet.has("--once") &&
+    !sharedStorePath &&
+    !env.FLOODSIM_ANA_OBSERVED_SNAPSHOT
+  ) {
+    throw new Error("Modo observado exige FLOODSIM_ANA_SHARED_STORE_PATH absoluto para coordenação atômica.");
+  }
+  if (
+    sharedStorePath &&
+    !opts.start &&
+    !opts.stop &&
+    !opts.status &&
+    (argSet.has("--synthetic") || argSet.has("--observed"))
+  ) {
+    const isSyntheticShared = argSet.has("--synthetic");
+    if (isSyntheticShared === argSet.has("--observed")) {
+      throw new Error("Selecione exatamente um modo (--synthetic ou --observed).");
+    }
+    if (!isSyntheticShared) {
+      const offset = env.FLOODSIM_ANA_SOURCE_OFFSET;
+      const identifier = env.FLOODSIM_ANA_IDENTIFIER;
+      const password = env.FLOODSIM_ANA_PASSWORD;
+      if (!isAnaOffset(offset) || !identifier || !password || env.FLOODSIM_ENABLE_ANA_UPDATER !== "true") {
+        throw new Error("Atualizador ANA desativado ou sem configuração operacional verificada.");
+      }
+      const store = createSqliteAnaSharedStore({ path: sharedStorePath });
+      const cap = resolveAnaDailyQueryCap(env);
+      try {
+        do {
+          try {
+            const result = await runAnaSharedCollection({
+              executionId: randomUUID(),
+              classification: "observed",
+              store,
+              dailyQueryCap: cap,
+            });
+            console.log(`Snapshot ANA (observed): ${result.status}`);
+          } catch {
+            console.error("Falha ao atualizar snapshot ANA. O último snapshot válido foi preservado.");
+            if (argSet.has("--once")) return 1;
+          }
+          if (argSet.has("--once")) break;
+          await delay(ANA_POLL_MS);
+        } while (true);
+      } finally {
+        store.close?.();
+      }
+      return 0;
+    } else {
+      const fixturePath = env.FLOODSIM_ANA_SYNTHETIC_FIXTURE?.trim();
+      if (fixturePath && !isAbsolute(fixturePath)) {
+        throw new Error("FLOODSIM_ANA_SYNTHETIC_FIXTURE deve ser caminho absoluto.");
+      }
+      const store = createSqliteAnaSharedStore({ path: sharedStorePath });
+      const cap = resolveAnaDailyQueryCap(env);
+      try {
+        do {
+          try {
+            const result = await runAnaSharedCollection({
+              executionId: randomUUID(),
+              classification: "synthetic",
+              store,
+              dailyQueryCap: cap,
+              officialCadenceMs: argSet.has("--ignore-cadence") ? 0 : ANA_POLL_MS,
+              collectSnapshot: async () => {
+                if (argSet.has("--failure")) throw new Error("Falha sintética");
+                if (fixturePath) {
+                  const raw = JSON.parse(await readFile(fixturePath, "utf8")) as unknown;
+                  return normalizeAnaSeries(raw, new Date(), "-03:00", "synthetic");
+                }
+                return createAnaSyntheticSnapshot(new Date(), {
+                  delayMinutes: argSet.has("--stale") ? 90 : 0,
+                  empty: argSet.has("--empty"),
+                });
+              },
+            });
+            console.log(`Snapshot ANA (synthetic): ${result.status}`);
+          } catch {
+            console.error("Falha ao atualizar snapshot ANA. O último snapshot válido foi preservado.");
+            if (argSet.has("--once")) return 1;
+          }
+          if (argSet.has("--once")) break;
+          await delay(ANA_POLL_MS);
+        } while (true);
+      } finally {
+        store.close?.();
+      }
+      return 0;
+    }
+  }
+
   if (opts.status) {
     const statusObj = await runStatusCommand(opts, env);
     console.log(JSON.stringify(statusObj, null, 2));
