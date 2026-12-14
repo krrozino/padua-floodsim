@@ -184,9 +184,9 @@ test("ANA adapter reuses authentication, bounds query and aborts on its deadline
     reads++;
     assert.equal(headers.get("Authorization"), "Bearer synthetic-token");
     assert.equal(headers.has("Senha"), false);
-    assert.equal(target.searchParams.get("CodigoDaEstacao"), "58790002");
-    assert.equal(target.searchParams.get("TipoFiltroData"), "DATA_LEITURA");
-    assert.equal(target.searchParams.get("RangeIntervaloDeBusca"), "HORA_24");
+    assert.equal(target.searchParams.get("Código da Estação"), "58790002");
+    assert.equal(target.searchParams.get("Tipo Filtro Data"), "DATA_LEITURA");
+    assert.equal(target.searchParams.get("Range Intervalo de busca"), "HORA_24");
     return Response.json(series([]));
   };
   const adapter = createAnaAdapter({
@@ -218,4 +218,31 @@ test("ANA adapter reuses authentication, bounds query and aborts on its deadline
   const keepAlive = setTimeout(() => undefined, 11_000);
   try { await assert.rejects(aborting(), { name: "TimeoutError" }); }
   finally { clearTimeout(keepAlive); }
+});
+
+test("ANA empty official envelope normalizes safely and keeps INEA disabled by default", async () => {
+  const adapter = createAnaAdapter({
+    identifier: "synthetic-identifier",
+    password: "synthetic-password",
+    fetcher: async (url) => {
+      const target = new URL(String(url));
+      if (target.pathname.endsWith("/OAUth/v1")) {
+        return Response.json({ status: "OK", code: 200, items: { tokenautenticacao: "synthetic-token" } });
+      }
+      assert.equal(target.searchParams.get("Código da Estação"), "58790002");
+      return Response.json({
+        status: "OK",
+        code: 200,
+        message: "Não houve retorno de registros. Verifique!",
+        items: [],
+      });
+    },
+  });
+
+  const payload = await adapter();
+  const snapshot = normalizeAnaSeries(payload, new Date(BASE_TIME), "-03:00", "observed");
+  assert.equal(snapshot.stationId, "58790002");
+  assert.equal(snapshot.classification, "observed");
+  assert.deepEqual(snapshot.rows, []);
+  assert.equal(isLiveIneaMonitoringEnabled({}), false);
 });

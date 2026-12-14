@@ -54,9 +54,9 @@ export function createAnaAdapter(options: {
       session = { token, expiresAt };
     }
     const query = new URLSearchParams({
-      CodigoDaEstacao: ANA_STATION_ID,
-      TipoFiltroData: "DATA_LEITURA",
-      RangeIntervaloDeBusca: "HORA_24",
+      "Código da Estação": ANA_STATION_ID,
+      "Tipo Filtro Data": "DATA_LEITURA",
+      "Range Intervalo de busca": "HORA_24",
     });
     return getJson(`${ANA_ENDPOINT}/HidroinfoanaSerieTelemetricaAdotada/v1?${query}`, {
       Authorization: `Bearer ${session.token}`,
