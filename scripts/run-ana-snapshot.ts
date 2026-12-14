@@ -13,7 +13,10 @@ import {
   type AnaMode,
   type AnaSnapshot,
 } from "../lib/hydro/anaContract.ts";
+import { resolveAnaDailyQueryCap } from "../lib/hydro/anaScheduleCoordinator.ts";
 import { normalizeAnaSeries } from "../lib/hydro/anaSeries.ts";
+import { runAnaSharedCollection } from "../lib/hydro/anaSharedCollector.ts";
+import { createSqliteAnaSharedStore, resolveAnaSharedStorePath } from "../lib/hydro/anaSharedStore.ts";
 import {
   ANA_LOCAL_CADENCE_MS,
   anaSnapshotLocation,
@@ -97,6 +100,8 @@ export function parseCollectorArgs(
         break;
       case "--once":
         once = true;
+        break;
+      case "--ignore-cadence":
         break;
       case "--run-once":
         runOnce = true;

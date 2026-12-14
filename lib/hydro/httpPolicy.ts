@@ -507,7 +507,7 @@ export async function handleHydroObservationsRequest(
           }
         : anaRuntimeCacheClassification(env) !== null
           ? await readAnaRuntimeCache({ env, now })
-          : await readAnaSnapshot(anaSnapshotLocation(env), now);
+          : await readAnaSnapshot(anaSnapshotLocation(env), now, { env });
 
     if (baseReading.status === "unavailable" || !baseReading.snapshot) {
       return {

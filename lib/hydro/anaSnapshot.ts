@@ -211,6 +211,7 @@ export function validateAnaSnapshotUpdate(
   if (
     !isAnaSnapshot(snapshot) ||
     snapshot.classification !== classification ||
+    (previous !== null && snapshot.rows.length === 0) ||
     Date.parse(snapshot.retrievedAt) > nowMs
   ) {
     throw new Error("ANA snapshot rejected");
