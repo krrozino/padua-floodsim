@@ -9,6 +9,7 @@ import { ANA_STALE_MS, ANA_WINDOW_MS } from "../../../lib/hydro/anaContract.ts";
 import {
   ANA_POSTGRES_SCHEMA_SQL,
   createPostgresAnaSharedStore,
+  ensureAnaPostgresSchema,
   resolveAnaSharedPostgresConfig,
   type PgClientConnection,
   type PgPoolOrClient,
@@ -607,6 +608,13 @@ test("CLI run-ana-snapshot wires two concurrent instances in PostgreSQL mode wit
         } as T],
       };
     }
+    if (sql.startsWith("INSERT INTO ana_leases") && sql.includes("DO NOTHING")) {
+      if (!leaseOwner && !lastSuccess && !leaseExpires) {
+        leaseOwner = "";
+        leaseExpires = String(values[2]);
+      }
+      return { rows: [], rowCount: 0 };
+    }
     if (sql.startsWith("INSERT INTO ana_leases")) {
       leaseOwner = String(values[1]);
       leaseExpires = String(values[3]);
@@ -762,4 +770,129 @@ test("resolveAnaSharedPostgresConfig enforces parameter allowlist and rejects in
       },
     );
   }
+});
+
+test("ensureAnaPostgresSchema uses pinned advisory-locked transaction and sanitizes errors", async () => {
+  const ops: string[] = [];
+  let released = false;
+  const pinnedPool: PgPoolOrClient = {
+    async query() {
+      throw new Error("pool.query must not be used directly for schema init");
+    },
+    async connect(): Promise<PgClientConnection> {
+      return {
+        async query<T = Record<string, unknown>>(text: string): Promise<PgQueryResult<T>> {
+          ops.push(text.trim().split("\n")[0]);
+          return { rows: [], rowCount: 0 };
+        },
+        release: () => {
+          released = true;
+        },
+      };
+    },
+  };
+
+  await ensureAnaPostgresSchema(pinnedPool);
+  assert.equal(released, true);
+  assert.equal(ops[0], "BEGIN");
+  assert.match(ops[1] ?? "", /^SELECT pg_advisory_xact_lock\(\d+\)$/);
+  assert.equal(ops[ops.length - 1], "COMMIT");
+  assert.ok(ops.some((s) => s.startsWith("CREATE TABLE IF NOT EXISTS ana_leases")));
+
+  let rolledBack = false;
+  const failingPool: PgPoolOrClient = {
+    async query() {
+      throw new Error("unused");
+    },
+    async connect(): Promise<PgClientConnection> {
+      return {
+        async query<T = Record<string, unknown>>(text: string): Promise<PgQueryResult<T>> {
+          const sql = text.trim();
+          if (sql === "ROLLBACK") {
+            rolledBack = true;
+            return { rows: [], rowCount: 0 };
+          }
+          if (sql.startsWith("CREATE TABLE")) {
+            throw new Error("boom postgresql://u:secret_pw@host/db password=secret_pw");
+          }
+          return { rows: [], rowCount: 0 };
+        },
+        release: () => {},
+      };
+    },
+  };
+
+  await assert.rejects(
+    ensureAnaPostgresSchema(failingPool),
+    (err: unknown) => {
+      assert.ok(err instanceof AnaSharedStoreUnavailableError);
+      assert.doesNotMatch(err.message, /secret_pw|postgresql:\/\//);
+      return true;
+    },
+  );
+  assert.equal(rolledBack, true);
+});
+
+test("acquireLease seeds missing channel_key atomically before FOR UPDATE so concurrent first callers serialize", async () => {
+  let rowPresent = false;
+  let owner = "";
+  let expires = "";
+  let txLock: Promise<void> = Promise.resolve();
+  const observedOrder: string[] = [];
+
+  const runQuery = async <T = Record<string, unknown>>(
+    text: string,
+    values: unknown[] = [],
+  ): Promise<PgQueryResult<T>> => {
+    const sql = text.trim();
+    if (sql.startsWith("INSERT INTO ana_leases") && sql.includes("DO NOTHING")) {
+      observedOrder.push("seed");
+      if (!rowPresent) {
+        rowPresent = true;
+        owner = "";
+        expires = String(values[1]);
+      }
+      return { rows: [], rowCount: 0 };
+    }
+    if (sql.includes("FROM ana_leases WHERE channel_key = $1 FOR UPDATE")) {
+      observedOrder.push("for_update");
+      return {
+        rows: rowPresent
+          ? [{ owner_execution_id: owner, expires_at_utc: expires, last_success_at_utc: null } as T]
+          : [],
+      };
+    }
+    if (sql.startsWith("INSERT INTO ana_leases")) {
+      observedOrder.push("upsert");
+      owner = String(values[1]);
+      expires = String(values[3]);
+      return { rows: [], rowCount: 1 };
+    }
+    return { rows: [], rowCount: 0 };
+  };
+
+  const pool: PgPoolOrClient = {
+    query: runQuery,
+    async connect(): Promise<PgClientConnection> {
+      let releaseTx!: () => void;
+      const prev = txLock;
+      txLock = new Promise<void>((r) => {
+        releaseTx = r;
+      });
+      await prev;
+      return { query: runQuery, release: () => releaseTx() };
+    },
+  };
+
+  const store = createPostgresAnaSharedStore({ client: pool, now: () => BASE_TIME });
+  const [resA, resB] = await Promise.all([
+    store.acquireLease({ channelKey: "ana:58790002", executionId: "exec-1", ttlMs: 60_000, cadenceMs: 300_000 }),
+    store.acquireLease({ channelKey: "ana:58790002", executionId: "exec-2", ttlMs: 60_000, cadenceMs: 300_000 }),
+  ]);
+
+  const acquired = [resA, resB].filter((r) => r.acquired);
+  const held = [resA, resB].filter((r) => !r.acquired && r.reason === "lease_held");
+  assert.equal(acquired.length, 1);
+  assert.equal(held.length, 1);
+  assert.deepEqual(observedOrder, ["seed", "for_update", "upsert", "seed", "for_update"]);
 });

@@ -199,20 +199,87 @@ export function resolveAnaSharedPostgresConfig(
   };
 }
 
+function sanitizePostgresErrorMessage(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : fallback;
+  if (!raw) return fallback;
+  return raw
+    .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, "[redacted-postgres-url]")
+    .replace(/(password\s*=\s*)([^\s'"]+)/gi, "$1[redacted]");
+}
+
+async function queryOnPinned<T = Record<string, unknown>>(
+  conn: PgQueryable,
+  text: string,
+  values?: unknown[],
+): Promise<PgQueryResult<T>> {
+  try {
+    return await conn.query<T>(text, values);
+  } catch (error) {
+    throw new AnaSharedStoreUnavailableError(
+      sanitizePostgresErrorMessage(error, "PostgreSQL ANA store unavailable"),
+    );
+  }
+}
+
+/**
+ * Acquires a pinned connection when `connect()` is available (e.g., pg.Pool)
+ * and executes BEGIN / COMMIT / ROLLBACK on that exact connection.
+ */
+async function withPinnedTransaction<T>(
+  client: PgPoolOrClient,
+  fn: (conn: PgQueryable) => Promise<T>,
+): Promise<T> {
+  let conn: PgClientConnection;
+  let shouldRelease = false;
+  try {
+    if (typeof client.connect === "function") {
+      conn = await client.connect();
+      shouldRelease = true;
+    } else {
+      conn = client;
+    }
+  } catch (error) {
+    throw new AnaSharedStoreUnavailableError(
+      sanitizePostgresErrorMessage(error, "Failed to acquire pinned PostgreSQL connection"),
+    );
+  }
+
+  try {
+    await queryOnPinned(conn, "BEGIN");
+    const result = await fn(conn);
+    await queryOnPinned(conn, "COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      await conn.query("ROLLBACK");
+    } catch {
+      // Ignore rollback failure if connection dropped
+    }
+    if (error instanceof AnaSharedStoreUnavailableError || error instanceof AnaLeaseLostError) {
+      throw error;
+    }
+    throw new AnaSharedStoreUnavailableError(
+      sanitizePostgresErrorMessage(error, "PostgreSQL transaction failed"),
+    );
+  } finally {
+    if (shouldRelease) {
+      conn.release?.();
+    }
+  }
+}
+
+const ANA_SCHEMA_ADVISORY_LOCK_KEY = 58790002;
+
 export async function ensureAnaPostgresSchema(client: PgPoolOrClient): Promise<void> {
   const statements = ANA_POSTGRES_SCHEMA_SQL.split(";")
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
-  try {
+  await withPinnedTransaction(client, async (conn) => {
+    await queryOnPinned(conn, `SELECT pg_advisory_xact_lock(${ANA_SCHEMA_ADVISORY_LOCK_KEY})`);
     for (const stmt of statements) {
-      await client.query(stmt);
+      await queryOnPinned(conn, stmt);
     }
-  } catch (error) {
-    if (error instanceof AnaSharedStoreUnavailableError) throw error;
-    throw new AnaSharedStoreUnavailableError(
-      error instanceof Error ? error.message : "Failed to initialize PostgreSQL ANA schema",
-    );
-  }
+  });
 }
 
 export const ANA_POSTGRES_SCHEMA_SQL = `
@@ -267,64 +334,9 @@ export function createPostgresAnaSharedStore(options: {
 }): AnaSharedMeasurementStore {
   const { client } = options;
   const now = options.now ?? Date.now;
-
-  async function queryOn<T = Record<string, unknown>>(
-    conn: PgQueryable,
-    text: string,
-    values?: unknown[],
-  ): Promise<PgQueryResult<T>> {
-    try {
-      return await conn.query<T>(text, values);
-    } catch (error) {
-      throw new AnaSharedStoreUnavailableError(
-        error instanceof Error ? error.message : "PostgreSQL ANA store unavailable",
-      );
-    }
-  }
-
-  /**
-   * Acquires a pinned connection when `connect()` is available (e.g., pg.Pool)
-   * and executes BEGIN / COMMIT / ROLLBACK on that exact connection.
-   */
-  async function withTransaction<T>(fn: (conn: PgQueryable) => Promise<T>): Promise<T> {
-    let conn: PgClientConnection;
-    let shouldRelease = false;
-    try {
-      if (typeof client.connect === "function") {
-        conn = await client.connect();
-        shouldRelease = true;
-      } else {
-        conn = client;
-      }
-    } catch (error) {
-      throw new AnaSharedStoreUnavailableError(
-        error instanceof Error ? error.message : "Failed to acquire pinned PostgreSQL connection",
-      );
-    }
-
-    try {
-      await queryOn(conn, "BEGIN");
-      const result = await fn(conn);
-      await queryOn(conn, "COMMIT");
-      return result;
-    } catch (error) {
-      try {
-        await conn.query("ROLLBACK");
-      } catch {
-        // Ignore rollback failure if connection dropped
-      }
-      if (error instanceof AnaSharedStoreUnavailableError || error instanceof AnaLeaseLostError) {
-        throw error;
-      }
-      throw new AnaSharedStoreUnavailableError(
-        error instanceof Error ? error.message : "PostgreSQL transaction failed",
-      );
-    } finally {
-      if (shouldRelease) {
-        conn.release?.();
-      }
-    }
-  }
+  const queryOn = queryOnPinned;
+  const withTransaction = <T>(fn: (conn: PgQueryable) => Promise<T>): Promise<T> =>
+    withPinnedTransaction(client, fn);
 
   return {
     isAtomicBackend: true,
@@ -337,6 +349,16 @@ export function createPostgresAnaSharedStore(options: {
         const currentMs = now();
         const currentIso = new Date(currentMs).toISOString();
         const expiresIso = new Date(currentMs + ttlMs).toISOString();
+        // Seed missing channel row atomically so concurrent callers serialize on FOR UPDATE.
+        await queryOn(
+          conn,
+          `INSERT INTO ana_leases (
+             channel_key, owner_execution_id, acquired_at_utc, expires_at_utc,
+             last_success_at_utc, collector_status, last_error_code
+           ) VALUES ($1, '', $2, $2, NULL, 'idle', NULL)
+           ON CONFLICT (channel_key) DO NOTHING`,
+          [channelKey, currentIso],
+        );
         const existing = await queryOn<{
           owner_execution_id: string;
           expires_at_utc: string;
