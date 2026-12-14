@@ -262,3 +262,30 @@ test("unconfirmed ANA source offset preserves source clock, separates UTC consul
   assert.equal(stale.status, "stale");
   assert.equal(stale.snapshot?.rows[0].stageM, 0);
 });
+
+test("ANA empty official envelope normalizes safely and keeps INEA disabled by default", async () => {
+  const adapter = createAnaAdapter({
+    identifier: "synthetic-identifier",
+    password: "synthetic-password",
+    fetcher: async (url) => {
+      const target = new URL(String(url));
+      if (target.pathname.endsWith("/OAUth/v1")) {
+        return Response.json({ status: "OK", code: 200, items: { tokenautenticacao: "synthetic-token" } });
+      }
+      assert.equal(target.searchParams.get("Código da Estação"), "58790002");
+      return Response.json({
+        status: "OK",
+        code: 200,
+        message: "Não houve retorno de registros. Verifique!",
+        items: [],
+      });
+    },
+  });
+
+  const payload = await adapter();
+  const snapshot = normalizeAnaSeries(payload, new Date(BASE_TIME), "-03:00", "observed");
+  assert.equal(snapshot.stationId, "58790002");
+  assert.equal(snapshot.classification, "observed");
+  assert.deepEqual(snapshot.rows, []);
+  assert.equal(isLiveIneaMonitoringEnabled({}), false);
+});
