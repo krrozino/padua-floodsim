@@ -414,6 +414,37 @@ export function sliceHydrographInterval(
   };
 }
 
+/**
+ * Classifies only adjacent, usable pairs within the same plotted segment.
+ * A pair on opposite sides of the threshold has no timed crossing.
+ */
+export function summarizeRetrospectiveThresholds(
+  hydrograph: Extract<PreparedHydrographResult, { status: "ready" }>,
+) {
+  return hydrograph.retrospectiveThresholds
+    .filter((reference) => reference.source.trim() && reference.referenceDate.trim())
+    .map((reference) => {
+      let aboveMs = 0;
+      let coveredMs = 0;
+      for (const { points } of hydrograph.segments) {
+        for (let index = 1; index < points.length; index += 1) {
+          const previous = points[index - 1];
+          const current = points[index];
+          if (previous.qualityFlag === "suspect" || current.qualityFlag === "suspect") continue;
+
+          const previousAbove = previous.stageCm > reference.stageCm;
+          const currentAbove = current.stageCm > reference.stageCm;
+          if (previousAbove !== currentAbove) continue;
+
+          const elapsedMs = current.epochMs - previous.epochMs;
+          coveredMs += elapsedMs;
+          if (currentAbove) aboveMs += elapsedMs;
+        }
+      }
+      return { reference, coveredMs, aboveMs: coveredMs > 0 ? aboveMs : null };
+    });
+}
+
 export function createInitialReplayState(
   prepared: Extract<PreparedHydrographResult, { status: "ready" }>,
 ): HydrographReplayState {

@@ -12,12 +12,15 @@ import {
   seekHydrographReplay,
   sliceHydrographInterval,
   stepHydrographReplay,
+  summarizeRetrospectiveThresholds,
   type PreparedHydrographResult,
   type ReplaySpeedMultiplier,
 } from "@/lib/history/hydrographCore";
 import { downloadExportFile } from "@/lib/history/publicHistoryDownload";
 
 type ReadyHydrograph = Extract<PreparedHydrographResult, { status: "ready" }>;
+
+const sampleMinutes = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
 
 function formatStageAxis(stageCm: number, unit: "cm" | "m"): string {
   if (unit === "m") {
@@ -68,6 +71,11 @@ export function HistoricalHydrographViewer({
     );
     return sliced.status === "ready" ? sliced : hydrograph;
   }, [hydrograph, rangeStartIdx, rangeEndIdx]);
+
+  const thresholdSummaries = useMemo(
+    () => summarizeRetrospectiveThresholds(activeHydrograph),
+    [activeHydrograph],
+  );
 
   const [replay, setReplay] = useState(() =>
     createInitialReplayState(activeHydrograph),
@@ -127,8 +135,8 @@ export function HistoricalHydrographViewer({
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
-  const thresholdValues = activeHydrograph.retrospectiveThresholds.map(
-    (t) => t.stageCm,
+  const thresholdValues = thresholdSummaries.map(
+    ({ reference }) => reference.stageCm,
   );
   const minY = Math.min(
     activeHydrograph.minPoint.stageCm,
@@ -273,7 +281,7 @@ export function HistoricalHydrographViewer({
           })}
 
         {/* Analytical reference lines for this station */}
-        {activeHydrograph.retrospectiveThresholds.map((th) => {
+        {thresholdSummaries.map(({ reference: th }) => {
           const y = toY(th.stageCm);
           return (
             <g key={th.id}>
@@ -361,18 +369,29 @@ export function HistoricalHydrographViewer({
         </div>
       )}
 
-      {activeHydrograph.retrospectiveThresholds.length > 0 && (
+      {thresholdSummaries.length > 0 && (
         <div className="history-obs-note">
           <strong>Limiares analíticos retrospectivos da estação</strong>
           <ul>
-            {activeHydrograph.retrospectiveThresholds.map((reference) => (
+            {thresholdSummaries.map(({ reference, aboveMs, coveredMs }) => (
               <li key={reference.id}>
                 {reference.label} · {reference.nativeDisplayLabel}
                 {" "}({reference.referenceDate}, {reference.source})
+                <br />
+                {aboveMs === null
+                  ? "Cobertura insuficiente no recorte."
+                  : `Duração amostral acima: ${sampleMinutes.format(aboveMs / 60_000)} min. ` +
+                    `Cobertura: ${sampleMinutes.format(coveredMs / 60_000)} de ${sampleMinutes.format(spanX / 60_000)} min do recorte.`}
               </li>
             ))}
           </ul>
-          Boletins com vigência desconhecida aparecem no detalhe do evento.
+          <p>
+            Somam-se apenas intervalos entre duas leituras válidas consecutivas acima do limiar.
+            A cobertura também inclui os pares no limiar ou abaixo dele. Lacunas, conflitos,
+            leituras suspeitas e cruzamentos sem horário confirmado ficam de fora.
+            A duração descreve o recorte amostral, sem comprovar permanência contínua.
+          </p>
+          <p>Boletins com vigência desconhecida aparecem no detalhe do evento.</p>
         </div>
       )}
 
