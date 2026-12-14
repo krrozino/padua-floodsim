@@ -33,8 +33,10 @@ def make_fixture(path, early_clock, early_sheet):
         book.writestr("xl/workbook.xml", f'<workbook xmlns="{namespace}" xmlns:r="{relation}"><sheets>{sheets}</sheets></workbook>')
         book.writestr("xl/_rels/workbook.xml.rels", relations)
         book.writestr("xl/worksheets/sheet0.xml", worksheet([
-            ("NÍVEL (m)", early_clock),
-            ("0", "2014-02-15T23:45:00"),
+            ("NÍVEL (m)", early_clock, "Classificação"),
+            ("1.10", f"{early_sheet}-07-10T12:00:00", "Consolidado"),
+            ("1.25", f"{early_sheet}-12-10T12:00:00", "Bruto"),
+            ("0", "2014-02-15T23:45:00" if early_sheet == "2014" else "2013-02-16T23:45:00", "Bruto"),
         ]))
         book.writestr("xl/worksheets/sheet1.xml", worksheet([
             ("Tripa Final",),
@@ -49,36 +51,53 @@ def make_fixture(path, early_clock, early_sheet):
 
 class IneaHistoryImportTest(unittest.TestCase):
     def test_private_station_layout_clock_duplicates_and_missing(self):
-        for station, early_sheet, early_clock, rule in [
-            ("INEA-213042120", "2013", "DATA E HORA", "local_unresolved"),
-            ("INEA-BE7176FE", "2014", "DATA E HORA UTC", "unresolved_header_conflict"),
-        ]:
-            with self.subTest(station=station), TemporaryDirectory() as directory:
-                source = Path(directory) / "fictitious.xlsx"
-                destination = Path(directory) / "private.sqlite"
-                make_fixture(source, early_clock, early_sheet)
-                digest = sha256(source.read_bytes()).hexdigest()
-                with self.assertRaisesRegex(ValueError, "SHA-256"):
-                    import_history(source, destination, station, "0" * 64, synthetic=True)
-                self.assertFalse(destination.exists())
-                import_history(source, destination, station, digest, synthetic=True)
-                database = sqlite3.connect(destination)
-                try:
-                    self.assertEqual(database.execute(
-                        "SELECT timestamp_utc, clock_rule FROM source_rows WHERE sheet=?", (early_sheet,)
-                    ).fetchone(), (None, rule))
-                    self.assertEqual(database.execute(
-                        """SELECT timestamp_utc, level_raw_cm, level_corrected_cm, source_count, conflict
-                           FROM normalized ORDER BY timestamp_utc"""
-                    ).fetchall(), [
-                        ("2026-01-01T00:00:00Z", 0, None, 2, 0),
-                        ("2026-01-01T00:15:00Z", None, 123, 1, 0),
-                        ("2026-01-01T00:30:00Z", None, None, 2, 1),
-                    ])
-                    metadata = dict(database.execute("SELECT * FROM provenance"))
-                    self.assertEqual(metadata["station_id"], station)
-                    self.assertEqual(metadata["classification"], "synthetic_fixture")
-                finally:
-                    database.close()
-                with self.assertRaises(FileExistsError):
-                    import_history(source, destination, station, digest, synthetic=True)
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "padua.xlsx"
+            destination = Path(directory) / "padua.sqlite"
+            make_fixture(source, "DATA E HORA", "2013")
+            digest = sha256(source.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                import_history(source, destination, "INEA-213042120", "0" * 64, synthetic=True)
+            self.assertFalse(destination.exists())
+            import_history(source, destination, "INEA-213042120", digest, synthetic=True)
+            database = sqlite3.connect(destination)
+            try:
+                early_rows = database.execute(
+                    "SELECT timestamp_wall, timestamp_utc, clock_rule, verification_state FROM source_rows WHERE sheet='2013' ORDER BY row_number"
+                ).fetchall()
+                self.assertEqual(early_rows, [
+                    ("2013-07-10T12:00:00", "2013-07-10T15:00:00Z", "local_brt_to_utc", "verified"),
+                    ("2013-12-10T12:00:00", "2013-12-10T14:00:00Z", "local_brst_to_utc", "unverified"),
+                    ("2013-02-16T23:45:00", None, "local_dst_ambiguous", "unverified"),
+                ])
+                self.assertEqual(database.execute(
+                    """SELECT timestamp_utc, level_raw_cm, level_corrected_cm, verification_state, source_count, conflict
+                       FROM normalized WHERE sheet='2026' ORDER BY timestamp_utc"""
+                ).fetchall(), [
+                    ("2026-01-01T00:00:00Z", 0, None, "unverified", 2, 0),
+                    ("2026-01-01T00:15:00Z", None, 123, "verified", 1, 0),
+                    ("2026-01-01T00:30:00Z", None, None, "unverified", 2, 1),
+                ])
+                metadata = dict(database.execute("SELECT * FROM provenance"))
+                self.assertEqual(metadata["station_id"], "INEA-213042120")
+                self.assertEqual(metadata["classification"], "synthetic_fixture")
+                self.assertEqual(metadata["parser_version"], "inea-archive-xlsx-v2")
+            finally:
+                database.close()
+            with self.assertRaises(FileExistsError):
+                import_history(source, destination, "INEA-213042120", digest, synthetic=True)
+
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "ponte.xlsx"
+            destination = Path(directory) / "ponte.sqlite"
+            make_fixture(source, "DATA E HORA UTC", "2014")
+            digest = sha256(source.read_bytes()).hexdigest()
+            import_history(source, destination, "INEA-BE7176FE", digest, synthetic=True)
+            database = sqlite3.connect(destination)
+            try:
+                rules = database.execute(
+                    "SELECT DISTINCT timestamp_utc, clock_rule FROM source_rows WHERE sheet='2014'"
+                ).fetchall()
+                self.assertEqual(rules, [(None, "unresolved_header_conflict")])
+            finally:
+                database.close()
