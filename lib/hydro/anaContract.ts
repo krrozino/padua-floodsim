@@ -14,12 +14,25 @@ export const ANA_DEMO_MODE = "demo";
 export const ANA_POLL_MS = 5 * 60_000;
 export const ANA_SCHEDULE_CADENCE_MS = 15 * 60_000;
 export const ANA_SCHEDULE_JITTER_MS = 15 * 60_000;
-export const ANA_SCHEDULE_STALE_MS = ANA_SCHEDULE_CADENCE_MS + ANA_SCHEDULE_JITTER_MS + 5 * 60_000;
+export const ANA_SCHEDULE_MARGIN_MS = ANA_SCHEDULE_JITTER_MS + 5 * 60_000;
+export const ANA_SCHEDULE_STALE_MS = ANA_SCHEDULE_CADENCE_MS + ANA_SCHEDULE_MARGIN_MS;
 export const ANA_RUNTIME_CACHE_TTL_S = 24 * 60 * 60;
 export const ANA_WINDOW_MS = 24 * 60 * 60_000;
 export const ANA_STALE_MS = 45 * 60_000;
 export const ANA_MAX_ROWS = 300;
 export const ANA_MAX_BYTES = 256 * 1024;
+
+export function resolveAnaScheduleCadenceMs(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): number {
+  const raw = env.FLOODSIM_ANA_SCHEDULE_CADENCE_MS?.trim();
+  if (!raw) return ANA_SCHEDULE_CADENCE_MS;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < ANA_POLL_MS || parsed > ANA_WINDOW_MS) {
+    throw new Error("ANA schedule cadence is invalid");
+  }
+  return parsed;
+}
 
 export type AnaMode = "observed" | "synthetic";
 

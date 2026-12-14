@@ -2,10 +2,9 @@ import { handleSchedule, type ScheduleMetadata } from "@vercel/schedules";
 import type { RuntimeCache } from "@vercel/functions";
 import { Pool } from "pg";
 import {
-  ANA_POLL_MS,
-  ANA_SCHEDULE_CADENCE_MS,
   ANA_UNCONFIRMED_OFFSET,
   isAnaOffset,
+  resolveAnaScheduleCadenceMs,
   type AnaSnapshot,
 } from "./anaContract.ts";
 import {
@@ -26,19 +25,6 @@ import { createAnaSyntheticSnapshot } from "./anaSynthetic.ts";
 import { createAnaAdapter } from "./providers/anaAdapter.ts";
 
 export const DEFAULT_ANA_SCHEDULE_NAME = "ana-58790002-collect";
-const MAX_SCHEDULE_CADENCE_MS = 24 * 60 * 60_000;
-
-export function resolveAnaScheduleCadenceMs(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): number {
-  const raw = env.FLOODSIM_ANA_SCHEDULE_CADENCE_MS?.trim();
-  if (!raw) return ANA_SCHEDULE_CADENCE_MS;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < ANA_POLL_MS || parsed > MAX_SCHEDULE_CADENCE_MS) {
-    throw new Error("ANA schedule cadence is invalid");
-  }
-  return parsed;
-}
 
 export async function runAnaScheduledCollection(
   metadata: ScheduleMetadata,
@@ -98,14 +84,11 @@ export async function runAnaScheduledCollection(
       if (!identifier || !password) {
         throw new Error("ANA observed configuration incomplete");
       }
-      const sessionStore =
-        env.FLOODSIM_ANA_RUNTIME_CACHE === "true" || env.FLOODSIM_ANA_SESSION_SECRET?.trim()
-          ? createSealedRuntimeAnaSessionStore({
-              env,
-              cache: options?.cache,
-              now,
-            })
-          : undefined;
+      const sessionStore = createSealedRuntimeAnaSessionStore({
+        env,
+        cache: options?.cache,
+        now,
+      });
       const fetchSeries = createAnaAdapter({
         identifier,
         password,

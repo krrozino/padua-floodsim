@@ -3,9 +3,11 @@ import { join } from "node:path";
 import { Pool } from "pg";
 import {
   ANA_DEMO_MODE,
+  ANA_SCHEDULE_MARGIN_MS,
   ANA_STALE_MS,
   ANA_STATION_ID,
   ANA_UNCONFIRMED_OFFSET,
+  resolveAnaScheduleCadenceMs,
   type AnaReading,
   type AnaSnapshot,
 } from "./anaContract.ts";
@@ -520,6 +522,7 @@ export async function handleHydroObservationsRequest(
     ) {
       let ownedPool: Pool | null = null;
       try {
+        const scheduleCadenceMs = resolveAnaScheduleCadenceMs(env);
         const pgConfig = options?.postgresClient ? null : resolveAnaSharedPostgresConfig(env);
         if (!options?.postgresClient && !pgConfig) {
           baseReading = { classification: "observed", status: "unavailable", snapshot: null };
@@ -529,7 +532,11 @@ export async function handleHydroObservationsRequest(
           ownedPool?.on("error", () => {
             // Pool idle errors surface on active queries and fail closed.
           });
-          const store = createPostgresAnaSharedStore({ client: pgClient, now });
+          const store = createPostgresAnaSharedStore({
+            client: pgClient,
+            now,
+            staleConsultationMs: scheduleCadenceMs + ANA_SCHEDULE_MARGIN_MS,
+          });
           baseReading = await store.readLatestSnapshot("observed", now);
         }
       } catch {

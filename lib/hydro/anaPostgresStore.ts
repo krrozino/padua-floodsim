@@ -331,9 +331,11 @@ CREATE TABLE IF NOT EXISTS ana_collector_meta (
 export function createPostgresAnaSharedStore(options: {
   client: PgPoolOrClient;
   now?: () => number;
+  staleConsultationMs?: number;
 }): AnaSharedMeasurementStore {
   const { client } = options;
   const now = options.now ?? Date.now;
+  const staleConsultationMs = options.staleConsultationMs ?? 2 * ANA_POLL_MS;
   const queryOn = queryOnPinned;
   const withTransaction = <T>(fn: (conn: PgQueryable) => Promise<T>): Promise<T> =>
     withPinnedTransaction(client, fn);
@@ -772,7 +774,7 @@ export function createPostgresAnaSharedStore(options: {
       const age = latest ? timestamp - Date.parse(latest.measuredAt) : Infinity;
       const status = age >= ANA_WINDOW_MS
         ? "unavailable"
-        : age >= ANA_STALE_MS || consultationAge >= 2 * ANA_POLL_MS
+        : age >= ANA_STALE_MS || consultationAge >= staleConsultationMs
           ? "stale"
           : "fresh";
 

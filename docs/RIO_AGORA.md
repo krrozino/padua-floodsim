@@ -103,6 +103,7 @@ Para o **TEST acadêmico privado** na Vercel existente (`R$ 0`), a candidata adi
   - `FLOODSIM_ENABLE_ANA_UPDATER=true` (apenas em `observed`)
   - `FLOODSIM_ENABLE_LIVE_INEA=false`
   - `FLOODSIM_ANA_IDENTIFIER`, `FLOODSIM_ANA_PASSWORD` e `FLOODSIM_ANA_SESSION_SECRET` (segredo somente servidor >= 16 caracteres para selar a sessão OAuth em AES-256-GCM no Runtime Cache com TTL de 55 min, evitando login a cada execução de 15 min)
+- **Caminho agendado observado em PostgreSQL** usa `FLOODSIM_ANA_SHARED_POSTGRES_URL` para coordenar e persistir a coleta. O Runtime Cache continua obrigatório para a sessão selada, inclusive quando apenas o PostgreSQL foi habilitado para os snapshots. O leitor usa a cadência de `FLOODSIM_ANA_SCHEDULE_CADENCE_MS` (15 min por padrão), mais 15 min de atraso de disparo e 5 min de margem. Os limites de 45 min para idade da medição e 24 h para indisponibilidade continuam independentes da cadência.
 - **Reversão**: desativar a agenda `ana-58790002-collect` no Preview e confirmar que deixou de executar. Restaurar o endereço do TEST ao deployment sintético anterior e remover as credenciais associadas ao Preview observado. Com o modo observado e o cache desligados, o endpoint ANA responde `503`.
 
 ## Evolução local Generation 2 (`MONITORAR` · `Adotada`/`Detalhada`, SQLite e UI)
