@@ -33,6 +33,54 @@ export interface PgClientConnection extends PgQueryable {
 
 export interface PgPoolOrClient extends PgQueryable {
   connect?: () => Promise<PgClientConnection>;
+  end?: () => Promise<void>;
+}
+
+const INSECURE_SSL_MODES = new Set(["disable", "allow", "prefer", "no-verify"]);
+
+export function resolveAnaSharedPostgresUrl(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | null {
+  const raw = env.FLOODSIM_ANA_SHARED_POSTGRES_URL?.trim();
+  if (!raw) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new AnaSharedStoreUnavailableError("FLOODSIM_ANA_SHARED_POSTGRES_URL inválido.");
+  }
+
+  if ((parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") || !parsed.hostname) {
+    throw new AnaSharedStoreUnavailableError(
+      "FLOODSIM_ANA_SHARED_POSTGRES_URL deve usar protocolo postgres:// ou postgresql:// com host válido.",
+    );
+  }
+
+  const sslMode = parsed.searchParams.get("sslmode")?.trim().toLowerCase();
+  if (sslMode && INSECURE_SSL_MODES.has(sslMode)) {
+    throw new AnaSharedStoreUnavailableError(
+      `FLOODSIM_ANA_SHARED_POSTGRES_URL com sslmode=${sslMode} não é permitido; exija TLS válido.`,
+    );
+  }
+
+  return raw;
+}
+
+export async function ensureAnaPostgresSchema(client: PgPoolOrClient): Promise<void> {
+  const statements = ANA_POSTGRES_SCHEMA_SQL.split(";")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  try {
+    for (const stmt of statements) {
+      await client.query(stmt);
+    }
+  } catch (error) {
+    if (error instanceof AnaSharedStoreUnavailableError) throw error;
+    throw new AnaSharedStoreUnavailableError(
+      error instanceof Error ? error.message : "Failed to initialize PostgreSQL ANA schema",
+    );
+  }
 }
 
 export const ANA_POSTGRES_SCHEMA_SQL = `
@@ -585,6 +633,10 @@ export function createPostgresAnaSharedStore(options: {
           rows,
         },
       };
+    },
+
+    close() {
+      void client.end?.().catch(() => undefined);
     },
   };
 }

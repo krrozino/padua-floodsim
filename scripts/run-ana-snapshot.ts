@@ -4,6 +4,7 @@ import { readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { Pool } from "pg";
 import {
   ANA_POLL_MS,
   ANA_STATION_ID,
@@ -13,6 +14,12 @@ import {
   type AnaMode,
   type AnaSnapshot,
 } from "../lib/hydro/anaContract.ts";
+import {
+  createPostgresAnaSharedStore,
+  ensureAnaPostgresSchema,
+  resolveAnaSharedPostgresUrl,
+  type PgPoolOrClient,
+} from "../lib/hydro/anaPostgresStore.ts";
 import { AnaBudgetExhaustedError, resolveAnaDailyQueryCap } from "../lib/hydro/anaScheduleCoordinator.ts";
 import { normalizeAnaSeries } from "../lib/hydro/anaSeries.ts";
 import { runAnaSharedCollection } from "../lib/hydro/anaSharedCollector.ts";
@@ -372,6 +379,7 @@ export async function runCollectorCli(
   overrides?: {
     fetcher?: typeof fetch;
     now?: () => number;
+    postgresClient?: PgPoolOrClient;
   },
 ): Promise<number> {
   if (Boolean(env.VERCEL?.trim() || env.VERCEL_ENV?.trim())) {
@@ -382,21 +390,30 @@ export async function runCollectorCli(
   const opts = parseCollectorArgs(argv, env);
   const now = overrides?.now ?? Date.now;
 
-
   const sharedStorePath = resolveAnaSharedStorePath(env);
   if (env.FLOODSIM_ANA_SHARED_STORE_PATH?.trim() && !sharedStorePath) {
     throw new Error("FLOODSIM_ANA_SHARED_STORE_PATH inválido: informe um caminho absoluto.");
   }
+  const sharedPostgresUrl = resolveAnaSharedPostgresUrl(env);
+  if (sharedStorePath && sharedPostgresUrl) {
+    throw new Error(
+      "Configuração ambígua: informe apenas FLOODSIM_ANA_SHARED_STORE_PATH ou FLOODSIM_ANA_SHARED_POSTGRES_URL, nunca ambos.",
+    );
+  }
+  const hasSharedStore = Boolean(sharedStorePath || sharedPostgresUrl);
+
   if (!opts.status && !opts.stop && opts.observed) {
-    if (!sharedStorePath) {
-      throw new Error("Modo observado exige FLOODSIM_ANA_SHARED_STORE_PATH absoluto para coordenação atômica.");
+    if (!hasSharedStore) {
+      throw new Error(
+        "Modo observado exige FLOODSIM_ANA_SHARED_STORE_PATH absoluto ou FLOODSIM_ANA_SHARED_POSTGRES_URL para coordenação atômica.",
+      );
     }
     if (opts.endpointKind === "detalhada") {
       throw new Error("Modo observado com --endpoint detalhada ainda não possui coordenação compartilhada segura nesta composição e está bloqueado.");
     }
   }
   if (
-    sharedStorePath &&
+    hasSharedStore &&
     !opts.stop &&
     !opts.status &&
     (opts.synthetic || opts.observed)
@@ -422,7 +439,30 @@ export async function runCollectorCli(
       }
     }
 
-    const store = createSqliteAnaSharedStore({ path: sharedStorePath, now });
+    let ownedPool: Pool | null = null;
+    let store: ReturnType<typeof createSqliteAnaSharedStore>;
+    try {
+      if (sharedPostgresUrl) {
+        const pgClient: PgPoolOrClient =
+          overrides?.postgresClient ??
+          (ownedPool = new Pool({
+            connectionString: sharedPostgresUrl,
+            ssl: { rejectUnauthorized: true },
+            connectionTimeoutMillis: 5_000,
+            max: 4,
+          }));
+        ownedPool?.on("error", () => {
+          // Pool idle errors are surfaced on active queries as AnaSharedStoreUnavailableError.
+        });
+        await ensureAnaPostgresSchema(pgClient);
+        store = createPostgresAnaSharedStore({ client: pgClient, now });
+      } else {
+        store = createSqliteAnaSharedStore({ path: sharedStorePath!, now });
+      }
+    } catch (error) {
+      await ownedPool?.end().catch(() => undefined);
+      throw error;
+    }
     const cap = resolveAnaDailyQueryCap(env);
     const fixturePath = env.FLOODSIM_ANA_SYNTHETIC_FIXTURE?.trim();
     const sleepTotal = opts.synthetic && opts.start ? opts.cadenceMs : ANA_POLL_MS;
@@ -539,6 +579,7 @@ export async function runCollectorCli(
         await rm(stopFilePath, { force: true }).catch(() => undefined);
       }
       store.close?.();
+      await ownedPool?.end().catch(() => undefined);
     }
   }
 

@@ -22,6 +22,7 @@ import { runAnaSharedCollection } from "../../../lib/hydro/anaSharedCollector.ts
 import { createSqliteAnaSharedStore } from "../../../lib/hydro/anaSharedStore.ts";
 import { readAnaSnapshot } from "../../../lib/hydro/anaSnapshot.ts";
 import { normalizeAnaSeries } from "../../../lib/hydro/anaSeries.ts";
+import { runCollectorCli } from "../../../scripts/run-ana-snapshot.ts";
 
 const BASE_TIME = Date.parse("2026-06-01T15:06:00.000Z");
 
@@ -512,4 +513,169 @@ test("CLI run-ana-snapshot blocks --observed --start without store, rejects rela
     child.once("exit", (code) => resolveExit(code));
   });
   assert.equal(childExit, 0);
+});
+
+test("CLI run-ana-snapshot PostgreSQL mode fails closed on ambiguity, insecure TLS, detalhada, and connection error before egress", async () => {
+  let fetchCalls = 0;
+  const inertFetcher: typeof fetch = async () => {
+    fetchCalls += 1;
+    throw new Error("inert fetcher should not be called");
+  };
+
+  // 1. Ambiguous configuration (both SQLite and PostgreSQL set) fails closed before egress
+  await assert.rejects(
+    runCollectorCli(
+      ["--synthetic", "--once"],
+      {
+        FLOODSIM_ANA_SHARED_STORE_PATH: resolve(process.cwd(), "unused.sqlite"),
+        FLOODSIM_ANA_SHARED_POSTGRES_URL: "postgresql://u:p@127.0.0.1:5432/db?sslmode=require",
+      },
+      { fetcher: inertFetcher },
+    ),
+    /Configuração ambígua/,
+  );
+
+  // 2. Insecure TLS (sslmode=disable / no-verify) fails closed before egress
+  await assert.rejects(
+    runCollectorCli(
+      ["--synthetic", "--once"],
+      { FLOODSIM_ANA_SHARED_POSTGRES_URL: "postgresql://u:p@127.0.0.1:5432/db?sslmode=disable" },
+      { fetcher: inertFetcher },
+    ),
+    /sslmode=disable/,
+  );
+
+  // 3. Observed --endpoint detalhada remains blocked even with PostgreSQL configured
+  await assert.rejects(
+    runCollectorCli(
+      ["--observed", "--once", "--endpoint", "detalhada"],
+      {
+        FLOODSIM_ANA_SHARED_POSTGRES_URL: "postgresql://u:p@127.0.0.1:5432/db?sslmode=require",
+        FLOODSIM_ENABLE_ANA_UPDATER: "true",
+        FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+        FLOODSIM_ANA_IDENTIFIER: "id",
+        FLOODSIM_ANA_PASSWORD: "pw",
+      },
+      { fetcher: inertFetcher },
+    ),
+    /detalhada/,
+  );
+
+  // 4. Real pg.Pool connection failure to closed loopback port fails closed before egress (no SQLite fallback)
+  await assert.rejects(
+    runCollectorCli(
+      ["--synthetic", "--once"],
+      { FLOODSIM_ANA_SHARED_POSTGRES_URL: "postgresql://u:p@127.0.0.1:59999/db?sslmode=require" },
+      { fetcher: inertFetcher },
+    ),
+    AnaSharedStoreUnavailableError,
+  );
+  assert.equal(fetchCalls, 0);
+});
+
+test("CLI run-ana-snapshot wires two concurrent instances in PostgreSQL mode with mutual exclusion and zero fallback", async () => {
+  let leaseOwner = "";
+  let leaseExpires = "";
+  let lastSuccess: string | null = null;
+  let budgetCount = 0;
+  let observations = 0;
+  let schemaStatements = 0;
+  let txLock: Promise<void> = Promise.resolve();
+
+  const runQuery = async <T = Record<string, unknown>>(
+    text: string,
+    values: unknown[] = [],
+  ): Promise<PgQueryResult<T>> => {
+    const sql = text.trim();
+    if (sql.startsWith("CREATE TABLE")) {
+      schemaStatements += 1;
+      return { rows: [], rowCount: 0 };
+    }
+    if (sql.includes("FROM ana_leases WHERE channel_key = $1 FOR UPDATE")) {
+      if (!leaseOwner && !lastSuccess) return { rows: [] };
+      return {
+        rows: [{
+          owner_execution_id: leaseOwner,
+          expires_at_utc: leaseExpires,
+          last_success_at_utc: lastSuccess,
+        } as T],
+      };
+    }
+    if (sql.startsWith("INSERT INTO ana_leases")) {
+      leaseOwner = String(values[1]);
+      leaseExpires = String(values[3]);
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.startsWith("UPDATE ana_leases")) {
+      leaseOwner = "";
+      leaseExpires = String(values[0]);
+      if (values[1] === "ok") lastSuccess = String(values[0]);
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.startsWith("INSERT INTO ana_budget_daily")) {
+      const cap = Number(values[2]);
+      if (budgetCount < cap) {
+        budgetCount += 1;
+        return { rows: [{ query_count: budgetCount } as T], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    }
+    if (sql.startsWith("SELECT query_count FROM ana_budget_daily")) {
+      return { rows: [{ query_count: budgetCount } as T] };
+    }
+    if (sql.startsWith("INSERT INTO ana_observations")) {
+      observations += 1;
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.startsWith("INSERT INTO ana_executions")) {
+      return { rows: [{ status: "in_progress" } as T], rowCount: 1 };
+    }
+    return { rows: [], rowCount: 0 };
+  };
+
+  const sharedPg: PgPoolOrClient = {
+    query: runQuery,
+    async connect(): Promise<PgClientConnection> {
+      let releaseTx!: () => void;
+      const prev = txLock;
+      txLock = new Promise<void>((r) => { releaseTx = r; });
+      await prev;
+      return {
+        query: runQuery,
+        release: () => releaseTx(),
+      };
+    },
+  };
+
+  let fetchCalls = 0;
+  const inertFetcher: typeof fetch = async () => {
+    fetchCalls += 1;
+    throw new Error("inert fetcher should not be called in synthetic mode");
+  };
+
+  const env = {
+    FLOODSIM_ANA_SHARED_POSTGRES_URL: "postgresql://u:p@ep-synthetic.example.test/floodsim_synthetic?sslmode=require",
+    FLOODSIM_ANA_DAILY_QUERY_CAP: "2",
+  };
+  const fixedNow = () => BASE_TIME;
+
+  const [exitA, exitB] = await Promise.all([
+    runCollectorCli(["--synthetic", "--once"], env, {
+      now: fixedNow,
+      fetcher: inertFetcher,
+      postgresClient: sharedPg,
+    }),
+    runCollectorCli(["--synthetic", "--once"], env, {
+      now: fixedNow,
+      fetcher: inertFetcher,
+      postgresClient: sharedPg,
+    }),
+  ]);
+
+  assert.equal(exitA, 0);
+  assert.equal(exitB, 0);
+  assert.equal(schemaStatements, 10);
+  assert.equal(budgetCount, 1);
+  assert.ok(observations > 0);
+  assert.equal(fetchCalls, 0);
 });
