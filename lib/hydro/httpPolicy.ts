@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Pool } from "pg";
 import {
   ANA_DEMO_MODE,
   ANA_STALE_MS,
@@ -8,6 +9,11 @@ import {
   type AnaReading,
   type AnaSnapshot,
 } from "./anaContract.ts";
+import {
+  createPostgresAnaSharedStore,
+  resolveAnaSharedPostgresConfig,
+  type PgPoolOrClient,
+} from "./anaPostgresStore.ts";
 import {
   anaRuntimeCacheClassification,
   readAnaRuntimeCache,
@@ -366,6 +372,9 @@ export async function handleHydroObservationsRequest(
   searchParams: URLSearchParams,
   env: Readonly<Record<string, string | undefined>> = process.env,
   now: () => number = Date.now,
+  options?: {
+    postgresClient?: PgPoolOrClient;
+  },
 ): Promise<{ status: number; body: unknown; headers: Record<string, string> }> {
   const noStoreHeaders = { "Cache-Control": "no-store" };
   const query = parseHydroQueryParams(searchParams);
@@ -498,16 +507,41 @@ export async function handleHydroObservationsRequest(
       };
     }
 
-    const baseReading: AnaReading =
-      env.FLOODSIM_ANA_MODE === ANA_DEMO_MODE
-        ? {
-            status: "fresh",
-            classification: "synthetic",
-            snapshot: createAnaSyntheticSnapshot(new Date(now())),
-          }
-        : anaRuntimeCacheClassification(env) !== null
-          ? await readAnaRuntimeCache({ env, now })
-          : await readAnaSnapshot(anaSnapshotLocation(env), now, { env });
+    let baseReading: AnaReading;
+    if (env.FLOODSIM_ANA_MODE === ANA_DEMO_MODE) {
+      baseReading = {
+        status: "fresh",
+        classification: "synthetic",
+        snapshot: createAnaSyntheticSnapshot(new Date(now())),
+      };
+    } else if (
+      env.FLOODSIM_ANA_MODE === "observed" &&
+      (options?.postgresClient || env.FLOODSIM_ANA_SHARED_POSTGRES_URL?.trim())
+    ) {
+      let ownedPool: Pool | null = null;
+      try {
+        const pgConfig = options?.postgresClient ? null : resolveAnaSharedPostgresConfig(env);
+        if (!options?.postgresClient && !pgConfig) {
+          baseReading = { classification: "observed", status: "unavailable", snapshot: null };
+        } else {
+          const pgClient: PgPoolOrClient =
+            options?.postgresClient ?? (ownedPool = new Pool(pgConfig!));
+          ownedPool?.on("error", () => {
+            // Pool idle errors surface on active queries and fail closed.
+          });
+          const store = createPostgresAnaSharedStore({ client: pgClient, now });
+          baseReading = await store.readLatestSnapshot("observed", now);
+        }
+      } catch {
+        baseReading = { classification: "observed", status: "unavailable", snapshot: null };
+      } finally {
+        await ownedPool?.end().catch(() => undefined);
+      }
+    } else if (anaRuntimeCacheClassification(env) !== null) {
+      baseReading = await readAnaRuntimeCache({ env, now });
+    } else {
+      baseReading = await readAnaSnapshot(anaSnapshotLocation(env), now, { env });
+    }
 
     if (baseReading.status === "unavailable" || !baseReading.snapshot) {
       return {
