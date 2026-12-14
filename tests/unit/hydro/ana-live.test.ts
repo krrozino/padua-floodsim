@@ -246,3 +246,67 @@ test("ANA empty official envelope normalizes safely and keeps INEA disabled by d
   assert.deepEqual(snapshot.rows, []);
   assert.equal(isLiveIneaMonitoringEnabled({}), false);
 });
+
+test("ANA empty window preserves last eligible observation and staleness, stays unavailable without prior, and updates on new valid reading", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ana-empty-retention-"));
+  t.after(async () => rm(dir, { recursive: true, force: true }));
+  const emptyOnlyPath = join(dir, "empty-only.json");
+  const retainedPath = join(dir, "retained.json");
+
+  let tick = BASE_TIME;
+  const now = () => tick;
+
+  // 1. Sem observação prévia, janela vazia permanece indisponível
+  const emptyUpdater = createAnaUpdater({
+    path: emptyOnlyPath,
+    classification: "synthetic",
+    now,
+    collect: async () => normalizeAnaSeries(series([]), new Date(tick), "-03:00", "synthetic"),
+  });
+  assert.equal(await emptyUpdater.refresh(), "saved");
+  const withoutPrior = await readAnaSnapshot({ path: emptyOnlyPath, classification: "synthetic" }, now);
+  assert.equal(withoutPrior.status, "unavailable");
+
+  // 2. Com observação prévia válida, janela vazia conserva a última observação e a regra de atraso
+  let items: unknown[] = [reading("05", "0")];
+  const retainedLocation = { path: retainedPath, classification: "synthetic" as const };
+  const updater = createAnaUpdater({
+    ...retainedLocation,
+    now,
+    collect: async () => normalizeAnaSeries(series(items), new Date(tick), "-03:00", "synthetic"),
+  });
+  assert.equal(await updater.refresh(), "saved");
+  const initial = await readAnaSnapshot(retainedLocation, now);
+  assert.equal(initial.status, "fresh");
+  assert.equal(initial.snapshot?.rows[0].stageM, 0);
+
+  tick += ANA_POLL_MS;
+  items = [];
+  assert.equal(await updater.refresh(), "skipped");
+  const afterEmptyFresh = await readAnaSnapshot(retainedLocation, now);
+  assert.equal(afterEmptyFresh.status, "fresh");
+  assert.equal(afterEmptyFresh.snapshot?.stationId, "58790002");
+  assert.equal(afterEmptyFresh.snapshot?.sourceOffset, "-03:00");
+  assert.equal(afterEmptyFresh.snapshot?.rows[0].stageM, 0);
+
+  tick += ANA_STALE_MS;
+  assert.equal(await updater.refresh(), "skipped");
+  const afterEmptyStale = await readAnaSnapshot(retainedLocation, now);
+  assert.equal(afterEmptyStale.status, "stale");
+  assert.equal(afterEmptyStale.snapshot?.rows[0].stageM, 0);
+
+  // 3. Nova leitura válida atualiza a série normalmente
+  tick += ANA_POLL_MS;
+  const nextMinute = new Date(tick - 3 * 60 * 60_000).toISOString().slice(0, 19).replace("T", " ") + ".0";
+  items = [{
+    codigoestacao: "58790002",
+    Data_Hora_Medicao: nextMinute,
+    Data_Atualizacao: nextMinute,
+    Cota_Adotada: "185",
+    Cota_Adotada_Status: "0",
+  }];
+  assert.equal(await updater.refresh(), "saved");
+  const updated = await readAnaSnapshot(retainedLocation, now);
+  assert.equal(updated.status, "fresh");
+  assert.equal(updated.snapshot?.rows[0].stageM, 1.85);
+});

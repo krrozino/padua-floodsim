@@ -44,6 +44,14 @@ async function loadSnapshot(path: string): Promise<AnaSnapshot | null> {
   }
 }
 
+function hasEligibleStage(snapshot: AnaSnapshot, timestamp: number): boolean {
+  const consultationAge = timestamp - Date.parse(snapshot.retrievedAt);
+  if (consultationAge < 0 || consultationAge >= ANA_WINDOW_MS) return false;
+  return snapshot.rows.some(
+    (row) => row.stageM !== null && timestamp - Date.parse(row.measuredAt) < ANA_WINDOW_MS,
+  );
+}
+
 export async function readAnaSnapshot(
   location = anaSnapshotLocation(),
   now: () => number = Date.now,
@@ -100,6 +108,10 @@ export function createAnaUpdater(options: {
       const snapshot = await options.collect();
       if (!isAnaSnapshot(snapshot) || snapshot.classification !== options.classification) {
         throw new Error("ANA snapshot rejected");
+      }
+      const current = now();
+      if (!hasEligibleStage(snapshot, current) && previous && hasEligibleStage(previous, current)) {
+        return "skipped";
       }
       const temporary = `${options.path}.${randomUUID()}.tmp`;
       try {
