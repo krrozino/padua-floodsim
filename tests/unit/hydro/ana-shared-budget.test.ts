@@ -1,0 +1,434 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import test from "node:test";
+import { ANA_STALE_MS, ANA_WINDOW_MS } from "../../../lib/hydro/anaContract.ts";
+import {
+  ANA_POSTGRES_SCHEMA_SQL,
+  createPostgresAnaSharedStore,
+  type PgClientConnection,
+  type PgPoolOrClient,
+  type PgQueryResult,
+} from "../../../lib/hydro/anaPostgresStore.ts";
+import {
+  AnaBudgetExhaustedError,
+  AnaLeaseLostError,
+  AnaSharedStoreUnavailableError,
+  resolveAnaDailyQueryCap,
+} from "../../../lib/hydro/anaScheduleCoordinator.ts";
+import { runAnaSharedCollection } from "../../../lib/hydro/anaSharedCollector.ts";
+import { createSqliteAnaSharedStore } from "../../../lib/hydro/anaSharedStore.ts";
+import { readAnaSnapshot } from "../../../lib/hydro/anaSnapshot.ts";
+import { normalizeAnaSeries } from "../../../lib/hydro/anaSeries.ts";
+
+const BASE_TIME = Date.parse("2026-06-01T15:06:00.000Z");
+
+function series(items: unknown[]) {
+  return { status: "OK", code: 200, items };
+}
+
+function reading(minute: string, cota: string | null, updatedMinute = minute, status = "0") {
+  return {
+    codigoestacao: "58790002",
+    Data_Hora_Medicao: `2026-06-01 12:${minute}:00.0`,
+    Data_Atualizacao: `2026-06-01 12:${updatedMinute}:00.0`,
+    Cota_Adotada: cota,
+    Cota_Adotada_Status: status,
+  };
+}
+
+function runNode(
+  scriptPath: string,
+  args: string[],
+  envOverrides: Record<string, string | undefined> = {},
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolvePromise, reject) => {
+    const env: Record<string, string | undefined> = { ...process.env, ...envOverrides };
+    for (const [k, v] of Object.entries(envOverrides)) {
+      if (v === undefined) delete env[k];
+    }
+    const child = spawn(process.execPath, [scriptPath, ...args], {
+      cwd: resolve(process.cwd()),
+      env: env as NodeJS.ProcessEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+    child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      resolvePromise({ code: code ?? -1, stdout, stderr });
+    });
+  });
+}
+
+test("CLI run-ana-snapshot fails closed in observed mode without store and works in shared mode with fixture", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ana-cli-shared-"));
+  t.after(async () => rm(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, "cli-shared.sqlite");
+  const fixturePath = join(dir, "fixture.json");
+  const legacyPath = join(dir, "legacy.json");
+  const cliPath = resolve(process.cwd(), "scripts/run-ana-snapshot.ts");
+
+  const nowLocal = new Date(Date.now() - 3 * 60 * 60_000 - 60_000)
+    .toISOString()
+    .slice(0, 19)
+    .replace("T", " ") + ".0";
+  await writeFile(
+    fixturePath,
+    JSON.stringify({
+      status: "OK",
+      code: 200,
+      items: [
+        {
+          codigoestacao: "58790002",
+          Data_Hora_Medicao: nowLocal,
+          Data_Atualizacao: nowLocal,
+          Cota_Adotada: "215",
+          Cota_Adotada_Status: "0",
+        },
+      ],
+    }),
+    "utf8",
+  );
+
+  // 1. Observed mode without FLOODSIM_ANA_SHARED_STORE_PATH fails closed
+  const observedNoStore = await runNode(cliPath, ["--observed", "--once"], {
+    FLOODSIM_ANA_SHARED_STORE_PATH: undefined,
+    FLOODSIM_ENABLE_ANA_UPDATER: "true",
+    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+    FLOODSIM_ANA_IDENTIFIER: "id",
+    FLOODSIM_ANA_PASSWORD: "pw",
+  });
+  assert.notEqual(observedNoStore.code, 0);
+  assert.match(observedNoStore.stderr, /FLOODSIM_ANA_SHARED_STORE_PATH/);
+
+  // 2. Shared synthetic mode with fixture + cap saves atomically and 2nd run hits cadence
+  const run1 = await runNode(cliPath, ["--synthetic", "--once"], {
+    FLOODSIM_ANA_SHARED_STORE_PATH: dbPath,
+    FLOODSIM_ANA_SYNTHETIC_FIXTURE: fixturePath,
+    FLOODSIM_ANA_DAILY_QUERY_CAP: "2",
+  });
+  assert.equal(run1.code, 0, run1.stderr);
+  assert.match(run1.stdout, /Snapshot ANA \(synthetic\): saved/);
+
+  const run2 = await runNode(cliPath, ["--synthetic", "--once"], {
+    FLOODSIM_ANA_SHARED_STORE_PATH: dbPath,
+    FLOODSIM_ANA_SYNTHETIC_FIXTURE: fixturePath,
+    FLOODSIM_ANA_DAILY_QUERY_CAP: "2",
+  });
+  assert.equal(run2.code, 0, run2.stderr);
+  assert.match(run2.stdout, /Snapshot ANA \(synthetic\): skipped_cadence/);
+
+  const store = createSqliteAnaSharedStore({ path: dbPath });
+  try {
+    const utcDate = new Date().toISOString().slice(0, 10);
+    assert.equal((await store.getStatus(utcDate, 2, "synthetic")).dailyQueryCount, 1);
+    assert.equal((await store.getStatus(utcDate, 2, "observed")).dailyQueryCount, 0);
+    const readBack = await store.readLatestSnapshot("synthetic");
+    assert.equal(readBack.status, "fresh");
+    assert.equal(readBack.snapshot?.rows[0].stageM, 2.15);
+  } finally {
+    store.close?.();
+  }
+
+  // 3. Explicit legacy synthetic path preserved
+  const legacyRun = await runNode(cliPath, ["--synthetic", "--once"], {
+    FLOODSIM_ANA_SHARED_STORE_PATH: undefined,
+    FLOODSIM_ANA_MODE: "synthetic",
+    FLOODSIM_ANA_SYNTHETIC_SNAPSHOT: legacyPath,
+  });
+  assert.equal(legacyRun.code, 0, legacyRun.stderr);
+  assert.match(legacyRun.stdout, /Snapshot ANA \(synthetic\): saved/);
+});
+
+test("two concurrent OS processes with distinct executionIds enforce atomic channel lease, budget, crash recovery and fencing", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ana-lease-2proc-"));
+  t.after(async () => rm(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, "lease.sqlite");
+  const workerPath = join(dir, "lease-worker.mjs");
+  const collectorUrl = new URL("../../../lib/hydro/anaSharedCollector.ts", import.meta.url).href;
+  const storeUrl = new URL("../../../lib/hydro/anaSharedStore.ts", import.meta.url).href;
+  const seriesUrl = new URL("../../../lib/hydro/anaSeries.ts", import.meta.url).href;
+
+  const workerCode = `
+    import { runAnaSharedCollection } from ${JSON.stringify(collectorUrl)};
+    import { createSqliteAnaSharedStore } from ${JSON.stringify(storeUrl)};
+    import { normalizeAnaSeries } from ${JSON.stringify(seriesUrl)};
+
+    const [dbPath, execId] = process.argv.slice(2);
+    const baseMs = ${BASE_TIME};
+    const store = createSqliteAnaSharedStore({ path: dbPath, now: () => baseMs });
+    try {
+      const res = await runAnaSharedCollection({
+        executionId: execId,
+        classification: "synthetic",
+        store,
+        dailyQueryCap: 5,
+        officialCadenceMs: 60_000,
+        leaseTtlMs: 30_000,
+        now: () => baseMs,
+        collectSnapshot: async () => {
+          await new Promise((r) => setTimeout(r, 80));
+          return normalizeAnaSeries({
+            status: "OK",
+            code: 200,
+            items: [{
+              codigoestacao: "58790002",
+              Data_Hora_Medicao: "2026-06-01 12:05:00.0",
+              Data_Atualizacao: "2026-06-01 12:05:00.0",
+              Cota_Adotada: execId === "exec-a" ? "160" : "170",
+              Cota_Adotada_Status: "0",
+            }],
+          }, new Date(baseMs), "-03:00", "synthetic");
+        },
+      });
+      console.log(JSON.stringify(res));
+    } finally {
+      store.close?.();
+    }
+  `;
+  await writeFile(workerPath, workerCode, "utf8");
+
+  // Two processes with DIFFERENT executionIds race for the same channel/station
+  const [r1, r2] = await Promise.all([
+    runNode(workerPath, [dbPath, "exec-a"]),
+    runNode(workerPath, [dbPath, "exec-b"]),
+  ]);
+  assert.equal(r1.code, 0, r1.stderr);
+  assert.equal(r2.code, 0, r2.stderr);
+  const statuses = [JSON.parse(r1.stdout).status, JSON.parse(r2.stdout).status].sort();
+  assert.equal(statuses.filter((s) => s === "saved").length, 1);
+  assert.equal(statuses.filter((s) => s === "skipped_lease" || s === "skipped_cadence").length, 1);
+
+  // Crash recovery, lease expiry, stale-owner fencing, and budget preservation on failure
+  let clock = BASE_TIME + 120_000;
+  const store = createSqliteAnaSharedStore({ path: dbPath, now: () => clock });
+  try {
+    assert.equal((await store.getStatus("2026-06-01", 5, "synthetic")).dailyQueryCount, 1);
+
+    // Owner 1 acquires lease and "crashes" (does not release)
+    const acq1 = await store.acquireLease({
+      channelKey: "synthetic:58790002",
+      executionId: "crashed-owner",
+      ttlMs: 1000,
+      cadenceMs: 0,
+    });
+    assert.deepEqual(acq1, { acquired: true });
+
+    // Before expiry, another owner is blocked
+    clock += 500;
+    const acqBlocked = await store.acquireLease({
+      channelKey: "synthetic:58790002",
+      executionId: "new-owner",
+      ttlMs: 5000,
+      cadenceMs: 0,
+    });
+    assert.deepEqual(acqBlocked, { acquired: false, reason: "lease_held", owner: "crashed-owner" });
+
+    // After expiry, new owner takes over
+    clock += 1000;
+    const acq2 = await store.acquireLease({
+      channelKey: "synthetic:58790002",
+      executionId: "new-owner",
+      ttlMs: 5000,
+      cadenceMs: 0,
+    });
+    assert.deepEqual(acq2, { acquired: true });
+
+    // Stale previous owner is rejected on BOTH saveSnapshot and releaseLease
+    const staleSnap = normalizeAnaSeries(series([reading("05", "999")]), new Date(clock), "-03:00", "synthetic");
+    await assert.rejects(
+      store.saveSnapshot(staleSnap, { channelKey: "synthetic:58790002", executionId: "crashed-owner" }),
+      AnaLeaseLostError,
+    );
+    await assert.rejects(
+      store.releaseLease({ channelKey: "synthetic:58790002", executionId: "crashed-owner", outcome: "ok" }),
+      AnaLeaseLostError,
+    );
+
+    // New owner saves and releases cleanly
+    const validSnap = normalizeAnaSeries(series([reading("05", "185")]), new Date(clock), "-03:00", "synthetic");
+    await store.saveSnapshot(validSnap, { channelKey: "synthetic:58790002", executionId: "new-owner" });
+    await store.releaseLease({ channelKey: "synthetic:58790002", executionId: "new-owner", outcome: "ok" });
+
+    // Failure after budget reservation preserves already-reserved budget without duplicating
+    clock += 60_000;
+    await assert.rejects(
+      runAnaSharedCollection({
+        executionId: "fail-after-reserve",
+        classification: "synthetic",
+        store,
+        dailyQueryCap: 5,
+        officialCadenceMs: 0,
+        now: () => clock,
+        collectSnapshot: async () => {
+          throw new Error("upstream 500");
+        },
+      }),
+      /upstream 500/,
+    );
+    assert.equal((await store.getStatus("2026-06-01", 5, "synthetic")).dailyQueryCount, 2);
+    // Observed namespace remains completely isolated
+    assert.equal((await store.getStatus("2026-06-01", 5, "observed")).dailyQueryCount, 0);
+  } finally {
+    store.close?.();
+  }
+});
+
+test("PostgreSQL store uses pinned connection transactions and rolls back on intermediate failure", async () => {
+  assert.match(ANA_POSTGRES_SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS ana_leases/);
+
+  type SnapshotState = {
+    budget: Map<string, number>;
+    leases: Map<string, { owner_execution_id: string; expires_at_utc: string; last_success_at_utc: string | null }>;
+    observations: Map<string, {
+      measured_at_utc: string;
+      updated_at_utc: string | null;
+      stage_m: number | null;
+      source_offset: string;
+      classification: string;
+      retrieved_at_utc: string;
+    }>;
+    meta: Map<string, string>;
+  };
+
+  let committed: SnapshotState = {
+    budget: new Map(),
+    leases: new Map(),
+    observations: new Map(),
+    meta: new Map(),
+  };
+  let working: SnapshotState | null = null;
+  let releasedCount = 0;
+  let failOnMetaWrite = false;
+  const txLog: string[] = [];
+
+  const pinnedConn: PgClientConnection = {
+    async query<T = Record<string, unknown>>(text: string, values: unknown[] = []): Promise<PgQueryResult<T>> {
+      const trimmed = text.trim();
+      if (trimmed === "BEGIN") {
+        txLog.push("BEGIN");
+        working = {
+          budget: new Map(committed.budget),
+          leases: new Map([...committed.leases.entries()].map(([k, v]) => [k, { ...v }])),
+          observations: new Map([...committed.observations.entries()].map(([k, v]) => [k, { ...v }])),
+          meta: new Map(committed.meta),
+        };
+        return { rows: [], rowCount: 0 };
+      }
+      if (trimmed === "COMMIT") {
+        txLog.push("COMMIT");
+        if (working) committed = working;
+        working = null;
+        return { rows: [], rowCount: 0 };
+      }
+      if (trimmed === "ROLLBACK") {
+        txLog.push("ROLLBACK");
+        working = null;
+        return { rows: [], rowCount: 0 };
+      }
+      const state = working ?? committed;
+      if (text.includes("SELECT owner_execution_id, expires_at_utc") && text.includes("FROM ana_leases")) {
+        const row = state.leases.get(String(values[0]));
+        return { rows: row ? [row as T] : [], rowCount: row ? 1 : 0 };
+      }
+      if (text.includes("INSERT INTO ana_leases")) {
+        const [channelKey, execId, , expiresIso] = values as [string, string, string, string];
+        const prev = state.leases.get(channelKey);
+        state.leases.set(channelKey, {
+          owner_execution_id: execId,
+          expires_at_utc: expiresIso,
+          last_success_at_utc: prev?.last_success_at_utc ?? null,
+        });
+        return { rows: [], rowCount: 1 };
+      }
+      if (text.includes("UPDATE ana_leases")) {
+        const [currentIso, outcome, , channelKey] = values as [string, string, unknown, string];
+        const prev = state.leases.get(channelKey)!;
+        state.leases.set(channelKey, {
+          owner_execution_id: "",
+          expires_at_utc: currentIso,
+          last_success_at_utc: outcome === "ok" ? currentIso : prev.last_success_at_utc,
+        });
+        return { rows: [], rowCount: 1 };
+      }
+      if (text.includes("INSERT INTO ana_budget_daily")) {
+        const [utcDate, classification, cap] = values as [string, string, number];
+        const key = `${utcDate}:${classification}`;
+        const current = state.budget.get(key) ?? 0;
+        if (current >= cap) return { rows: [], rowCount: 0 };
+        const next = current + 1;
+        state.budget.set(key, next);
+        return { rows: [{ query_count: next } as T], rowCount: 1 };
+      }
+      if (text.includes("INSERT INTO ana_collector_meta")) {
+        if (failOnMetaWrite && text.includes("VALUES ($1, $2)")) {
+          throw new Error("simulated mid-transaction failure");
+        }
+        if (text.includes("'last_run_at_utc'")) state.meta.set("last_run_at_utc", String(values[0]));
+        else if (text.includes("'last_execution_id'")) state.meta.set("last_execution_id", String(values[0]));
+        else if (text.includes("'collector_status'")) state.meta.set("collector_status", String(values[0]));
+        else if (text.includes("'last_success_at_utc'")) state.meta.set("last_success_at_utc", String(values[0]));
+        else if (text.includes("'last_error_code', ''")) state.meta.set("last_error_code", "");
+        else state.meta.set(String(values[0]), String(values[1]));
+        return { rows: [], rowCount: 1 };
+      }
+      if (text.includes("INSERT INTO ana_observations")) {
+        const [provider, stationId, measuredAt, updatedAt, stageM, sourceOffset, classification, retrievedAt] = values as [
+          string, string, string, string | null, number | null, string, string, string,
+        ];
+        state.observations.set(`${provider}:${stationId}:${classification}:${measuredAt}`, {
+          measured_at_utc: measuredAt,
+          updated_at_utc: updatedAt,
+          stage_m: stageM,
+          source_offset: sourceOffset,
+          classification,
+          retrieved_at_utc: retrievedAt,
+        });
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    release() {
+      releasedCount += 1;
+    },
+  };
+
+  const pool: PgPoolOrClient = {
+    async connect() {
+      return pinnedConn;
+    },
+    async query() {
+      throw new Error("pool.query must not be used for multi-statement transactions");
+    },
+  };
+
+  let clock = BASE_TIME;
+  const pgStore = createPostgresAnaSharedStore({ client: pool, now: () => clock });
+
+  // Normal transaction commits on pinned connection and releases it
+  const acq = await pgStore.acquireLease({
+    channelKey: "synthetic:58790002",
+    executionId: "pg-exec-1",
+    ttlMs: 30_000,
+    cadenceMs: 0,
+  });
+  assert.deepEqual(acq, { acquired: true });
+  assert.ok(txLog.includes("BEGIN") && txLog.includes("COMMIT"));
+  assert.equal(releasedCount, 1);
+
+  // Intermediate failure inside saveSnapshot rolls back ana_observations insert!
+  failOnMetaWrite = true;
+  const snap = normalizeAnaSeries(series([reading("05", "220")]), new Date(clock), "-03:00", "synthetic");
+  await assert.rejects(
+    pgStore.saveSnapshot(snap, { channelKey: "synthetic:58790002", executionId: "pg-exec-1" }),
+    AnaSharedStoreUnavailableError,
+  );
+  assert.equal(txLog[txLog.length - 1], "ROLLBACK");
+  assert.equal(committed.observations.size, 0);
+  assert.equal(releasedCount, 2);
+});

@@ -1,3 +1,4 @@
+import { ANA_DEMO_MODE } from "./anaContract.ts";
 import type { HydroMonitoringResponse } from "./contract.ts";
 import { INEA_PADUA_STATION_ID } from "./ineaParser.ts";
 
@@ -12,7 +13,8 @@ export const LIVE_INEA_FEATURE_FLAG = "FLOODSIM_ENABLE_LIVE_INEA";
 export function isLiveIneaMonitoringEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  return env[LIVE_INEA_FEATURE_FLAG]?.trim().toLowerCase() === "true";
+  return env.FLOODSIM_ANA_MODE !== ANA_DEMO_MODE &&
+    env[LIVE_INEA_FEATURE_FLAG]?.trim().toLowerCase() === "true";
 }
 
 export type HydroQueryValidationResult =
