@@ -63,4 +63,9 @@ Definir regras reprodutíveis e à prova de vazamento temporal (*anti-leakage*) 
 
 ## 6. Condição de Execução
 
-A execução empírica deste protocolo depende do acesso aos arquivos originais verificados em `data/raw/hydrology/` e `data/processed/hydrology/` (`BLOCKED_LOCAL_DATA` em ambiente Cloud). Nenhum resultado preditivo poderá ser promovido à interface pública sem cumprir os 8 critérios de promoção de `docs/FORECAST_MODEL.md`.
+A execução empírica deste protocolo depende do acesso aos arquivos originais verificados em `data/raw/hydrology/` e `data/processed/hydrology/` (`BLOCKED_LOCAL_DATA` em ambiente Cloud), além da auditoria de latência operacional por fonte e da confirmação de direitos de uso (mantendo séries INEA fora do pacote público e 2026 marcado como exploratório, proibido como *holdout* intocado). Nenhum resultado preditivo poderá ser promovido à interface pública sem cumprir os 8 critérios de promoção de `docs/FORECAST_MODEL.md`.
+
+### Exercício Sintético Reproduzível (`#46`)
+
+- Script executável sem rede nem dados privados: `python -B -m scripts.research.hydrology.synthetic_forecast`
+- Cobertura de testes: `tests/research/test_synthetic_forecast.py` (separação por eventos inteiros, latência causal, indicador causal online `is_causal_flatline`, suporte comum entre modelos `B0`–`M3`, métricas por regime crítico e portão `build_source_rights_gate()`).
