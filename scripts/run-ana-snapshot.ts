@@ -17,7 +17,7 @@ import {
 import {
   createPostgresAnaSharedStore,
   ensureAnaPostgresSchema,
-  resolveAnaSharedPostgresUrl,
+  resolveAnaSharedPostgresConfig,
   type PgPoolOrClient,
 } from "../lib/hydro/anaPostgresStore.ts";
 import { AnaBudgetExhaustedError, resolveAnaDailyQueryCap } from "../lib/hydro/anaScheduleCoordinator.ts";
@@ -394,13 +394,13 @@ export async function runCollectorCli(
   if (env.FLOODSIM_ANA_SHARED_STORE_PATH?.trim() && !sharedStorePath) {
     throw new Error("FLOODSIM_ANA_SHARED_STORE_PATH inválido: informe um caminho absoluto.");
   }
-  const sharedPostgresUrl = resolveAnaSharedPostgresUrl(env);
-  if (sharedStorePath && sharedPostgresUrl) {
+  const sharedPostgresConfig = resolveAnaSharedPostgresConfig(env);
+  if (sharedStorePath && sharedPostgresConfig) {
     throw new Error(
       "Configuração ambígua: informe apenas FLOODSIM_ANA_SHARED_STORE_PATH ou FLOODSIM_ANA_SHARED_POSTGRES_URL, nunca ambos.",
     );
   }
-  const hasSharedStore = Boolean(sharedStorePath || sharedPostgresUrl);
+  const hasSharedStore = Boolean(sharedStorePath || sharedPostgresConfig);
 
   if (!opts.status && !opts.stop && opts.observed) {
     if (!hasSharedStore) {
@@ -442,15 +442,10 @@ export async function runCollectorCli(
     let ownedPool: Pool | null = null;
     let store: ReturnType<typeof createSqliteAnaSharedStore>;
     try {
-      if (sharedPostgresUrl) {
+      if (sharedPostgresConfig) {
         const pgClient: PgPoolOrClient =
           overrides?.postgresClient ??
-          (ownedPool = new Pool({
-            connectionString: sharedPostgresUrl,
-            ssl: { rejectUnauthorized: true },
-            connectionTimeoutMillis: 5_000,
-            max: 4,
-          }));
+          (ownedPool = new Pool(sharedPostgresConfig));
         ownedPool?.on("error", () => {
           // Pool idle errors are surfaced on active queries as AnaSharedStoreUnavailableError.
         });

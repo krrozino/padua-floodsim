@@ -4,10 +4,12 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import { Pool } from "pg";
 import { ANA_STALE_MS, ANA_WINDOW_MS } from "../../../lib/hydro/anaContract.ts";
 import {
   ANA_POSTGRES_SCHEMA_SQL,
   createPostgresAnaSharedStore,
+  resolveAnaSharedPostgresConfig,
   type PgClientConnection,
   type PgPoolOrClient,
   type PgQueryResult,
@@ -535,14 +537,18 @@ test("CLI run-ana-snapshot PostgreSQL mode fails closed on ambiguity, insecure T
     /Configuração ambígua/,
   );
 
-  // 2. Insecure TLS (sslmode=disable / no-verify) fails closed before egress
+  // 2. Insecure TLS (sslmode=disable / no-verify) fails closed before egress without echoing values
   await assert.rejects(
     runCollectorCli(
       ["--synthetic", "--once"],
-      { FLOODSIM_ANA_SHARED_POSTGRES_URL: "postgresql://u:p@127.0.0.1:5432/db?sslmode=disable" },
+      { FLOODSIM_ANA_SHARED_POSTGRES_URL: "postgresql://u:secret_pw@127.0.0.1:5432/db?sslmode=disable" },
       { fetcher: inertFetcher },
     ),
-    /sslmode=disable/,
+    (err: unknown) => {
+      assert.ok(err instanceof AnaSharedStoreUnavailableError);
+      assert.doesNotMatch(err.message, /disable|secret_pw|127\.0\.0\.1/);
+      return true;
+    },
   );
 
   // 3. Observed --endpoint detalhada remains blocked even with PostgreSQL configured
@@ -678,4 +684,82 @@ test("CLI run-ana-snapshot wires two concurrent instances in PostgreSQL mode wit
   assert.equal(budgetCount, 1);
   assert.ok(observations > 0);
   assert.equal(fetchCalls, 0);
+});
+
+test("resolveAnaSharedPostgresConfig materializes explicit pg.Pool fields without connectionString and enforces strict TLS", async () => {
+  const config = resolveAnaSharedPostgresConfig({
+    FLOODSIM_ANA_SHARED_POSTGRES_URL:
+      "postgresql://app_user:s3cr3t%21@ep-synthetic.example.test:5433/floodsim_synthetic?sslmode=require&channel_binding=require&application_name=floodsim_cli",
+  });
+  assert.ok(config);
+  assert.equal("connectionString" in config, false);
+  assert.deepEqual(config, {
+    host: "ep-synthetic.example.test",
+    port: 5433,
+    database: "floodsim_synthetic",
+    user: "app_user",
+    password: "s3cr3t!",
+    ssl: {
+      rejectUnauthorized: true,
+      servername: "ep-synthetic.example.test",
+    },
+    connectionTimeoutMillis: 5_000,
+    max: 4,
+  });
+
+  // Verify pg.Pool receives explicit fields and strict TLS (not downgraded by connectionString parser)
+  const pool = new Pool(config);
+  try {
+    assert.equal(pool.options.connectionString, undefined);
+    assert.equal(pool.options.host, "ep-synthetic.example.test");
+    assert.equal(pool.options.port, 5433);
+    assert.equal(pool.options.database, "floodsim_synthetic");
+    assert.deepEqual(pool.options.ssl, {
+      rejectUnauthorized: true,
+      servername: "ep-synthetic.example.test",
+    });
+  } finally {
+    await pool.end();
+  }
+
+  // IPv4 host keeps rejectUnauthorized: true without SNI servername (RFC 6066)
+  const ipConfig = resolveAnaSharedPostgresConfig({
+    FLOODSIM_ANA_SHARED_POSTGRES_URL: "postgres://u:p@127.0.0.1/floodsim_synthetic?sslmode=verify-full",
+  });
+  assert.ok(ipConfig);
+  assert.equal(ipConfig.port, 5432);
+  assert.deepEqual(ipConfig.ssl, { rejectUnauthorized: true });
+});
+
+test("resolveAnaSharedPostgresConfig enforces parameter allowlist and rejects invalid settings without leaking secrets", async () => {
+  const invalidUrls = [
+    "postgresql://u:secret_pw@ep-synthetic.example.test/db?sslmode=disable",
+    "postgresql://u:secret_pw@ep-synthetic.example.test/db?sslmode=prefer",
+    "postgresql://u:secret_pw@ep-synthetic.example.test/db?sslmode=no-verify",
+    "postgresql://u:secret_pw@ep-synthetic.example.test/db?options=-c%20statement_timeout%3D0",
+    "postgresql://u:secret_pw@ep-synthetic.example.test/db?sslrootcert=/tmp/fake.pem",
+    "postgresql://u:secret_pw@ep-synthetic.example.test/db?unknown_param=leak_value",
+    "postgresql://u:secret_pw@ep-synthetic.example.test/db?sslmode=verify-full&sslmode=disable",
+    "postgresql://u:secret_pw@ep-synthetic.example.test/db?channel_binding=disable",
+    "postgresql://u:secret_pw@ep-synthetic.example.test/db?application_name=bad%20name!",
+    "postgresql://u:secret_pw@ep-synthetic.example.test/db#fragment_leak",
+    "postgresql://u:secret_pw@ep-synthetic.example.test:70000/db",
+    "postgresql://u:secret_pw@ep-synthetic.example.test/",
+    "postgresql://u:secret_pw@ep-synthetic.example.test/db/extra",
+    "http://u:secret_pw@ep-synthetic.example.test/db",
+  ];
+
+  for (const url of invalidUrls) {
+    assert.throws(
+      () => resolveAnaSharedPostgresConfig({ FLOODSIM_ANA_SHARED_POSTGRES_URL: url }),
+      (err: unknown) => {
+        assert.ok(err instanceof AnaSharedStoreUnavailableError);
+        assert.doesNotMatch(
+          err.message,
+          /secret_pw|ep-synthetic|leak_value|fragment_leak|70000|unknown_param|sslrootcert|disable|prefer|no-verify/,
+        );
+        return true;
+      },
+    );
+  }
 });

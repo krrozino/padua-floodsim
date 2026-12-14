@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import {
   ANA_POLL_MS,
   ANA_SOURCE,
@@ -36,11 +37,33 @@ export interface PgPoolOrClient extends PgQueryable {
   end?: () => Promise<void>;
 }
 
-const INSECURE_SSL_MODES = new Set(["disable", "allow", "prefer", "no-verify"]);
+const ALLOWED_SSL_MODES = new Set(["require", "verify-ca", "verify-full"]);
+const ALLOWED_CHANNEL_BINDINGS = new Set(["require", "prefer"]);
+const ALLOWED_QUERY_PARAMS = new Set(["sslmode", "channel_binding", "application_name"]);
+const SAFE_APPLICATION_NAME_RE = /^[a-zA-Z0-9._-]{1,64}$/;
 
-export function resolveAnaSharedPostgresUrl(
+export interface ResolvedAnaPostgresPoolConfig {
+  host: string;
+  port: number;
+  database: string;
+  user?: string;
+  password?: string;
+  ssl: {
+    rejectUnauthorized: true;
+    servername?: string;
+  };
+  connectionTimeoutMillis: number;
+  max: number;
+}
+
+/**
+ * Parses `FLOODSIM_ANA_SHARED_POSTGRES_URL` into explicit `pg.Pool` fields
+ * without forwarding `connectionString`, so `pg-connection-string` cannot
+ * override strict TLS certificate and hostname verification.
+ */
+export function resolveAnaSharedPostgresConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
-): string | null {
+): ResolvedAnaPostgresPoolConfig | null {
   const raw = env.FLOODSIM_ANA_SHARED_POSTGRES_URL?.trim();
   if (!raw) return null;
 
@@ -57,14 +80,123 @@ export function resolveAnaSharedPostgresUrl(
     );
   }
 
-  const sslMode = parsed.searchParams.get("sslmode")?.trim().toLowerCase();
-  if (sslMode && INSECURE_SSL_MODES.has(sslMode)) {
+  if (parsed.hash) {
     throw new AnaSharedStoreUnavailableError(
-      `FLOODSIM_ANA_SHARED_POSTGRES_URL com sslmode=${sslMode} não é permitido; exija TLS válido.`,
+      "FLOODSIM_ANA_SHARED_POSTGRES_URL não pode conter fragmento.",
     );
   }
 
-  return raw;
+  const rawHost = parsed.hostname;
+  const host = rawHost.startsWith("[") && rawHost.endsWith("]")
+    ? rawHost.slice(1, -1)
+    : rawHost;
+  if (!host || /[\s,%]/.test(host)) {
+    throw new AnaSharedStoreUnavailableError(
+      "FLOODSIM_ANA_SHARED_POSTGRES_URL com host inválido.",
+    );
+  }
+
+  let port = 5432;
+  if (parsed.port !== "") {
+    if (!/^\d+$/.test(parsed.port)) {
+      throw new AnaSharedStoreUnavailableError(
+        "FLOODSIM_ANA_SHARED_POSTGRES_URL com porta inválida.",
+      );
+    }
+    const parsedPort = Number(parsed.port);
+    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+      throw new AnaSharedStoreUnavailableError(
+        "FLOODSIM_ANA_SHARED_POSTGRES_URL com porta inválida.",
+      );
+    }
+    port = parsedPort;
+  }
+
+  const rawPath = parsed.pathname.startsWith("/") ? parsed.pathname.slice(1) : parsed.pathname;
+  let database: string;
+  try {
+    database = decodeURIComponent(rawPath).trim();
+  } catch {
+    throw new AnaSharedStoreUnavailableError(
+      "FLOODSIM_ANA_SHARED_POSTGRES_URL com nome de banco inválido.",
+    );
+  }
+  if (!database || database.includes("/") || /[\r\n\0]/.test(database)) {
+    throw new AnaSharedStoreUnavailableError(
+      "FLOODSIM_ANA_SHARED_POSTGRES_URL deve informar um nome de banco válido.",
+    );
+  }
+
+  let user: string | undefined;
+  let password: string | undefined;
+  try {
+    if (parsed.username !== "") {
+      user = decodeURIComponent(parsed.username);
+    }
+    if (parsed.password !== "") {
+      password = decodeURIComponent(parsed.password);
+    }
+  } catch {
+    throw new AnaSharedStoreUnavailableError(
+      "FLOODSIM_ANA_SHARED_POSTGRES_URL com credenciais inválidas.",
+    );
+  }
+  if (password !== undefined && user === undefined) {
+    throw new AnaSharedStoreUnavailableError(
+      "FLOODSIM_ANA_SHARED_POSTGRES_URL com credenciais incompletas.",
+    );
+  }
+
+  const seenKeys = new Set<string>();
+  for (const [key, value] of parsed.searchParams.entries()) {
+    const normalizedKey = key.trim().toLowerCase();
+    if (!ALLOWED_QUERY_PARAMS.has(normalizedKey)) {
+      throw new AnaSharedStoreUnavailableError(
+        "FLOODSIM_ANA_SHARED_POSTGRES_URL contém parâmetro de conexão não permitido.",
+      );
+    }
+    if (seenKeys.has(normalizedKey)) {
+      throw new AnaSharedStoreUnavailableError(
+        "FLOODSIM_ANA_SHARED_POSTGRES_URL contém parâmetro de conexão duplicado.",
+      );
+    }
+    seenKeys.add(normalizedKey);
+
+    const normalizedValue = value.trim();
+    if (normalizedKey === "sslmode") {
+      if (!ALLOWED_SSL_MODES.has(normalizedValue.toLowerCase())) {
+        throw new AnaSharedStoreUnavailableError(
+          "FLOODSIM_ANA_SHARED_POSTGRES_URL exige sslmode válido com TLS estrito.",
+        );
+      }
+    } else if (normalizedKey === "channel_binding") {
+      if (!ALLOWED_CHANNEL_BINDINGS.has(normalizedValue.toLowerCase())) {
+        throw new AnaSharedStoreUnavailableError(
+          "FLOODSIM_ANA_SHARED_POSTGRES_URL com channel_binding não permitido.",
+        );
+      }
+    } else if (normalizedKey === "application_name") {
+      if (!SAFE_APPLICATION_NAME_RE.test(normalizedValue)) {
+        throw new AnaSharedStoreUnavailableError(
+          "FLOODSIM_ANA_SHARED_POSTGRES_URL com application_name inválido.",
+        );
+      }
+    }
+  }
+
+  return {
+    host,
+    port,
+    database,
+    ...(user !== undefined ? { user } : {}),
+    ...(password !== undefined ? { password } : {}),
+    ssl: {
+      rejectUnauthorized: true,
+      ...(isIP(host) === 0 ? { servername: host } : {}),
+    },
+    connectionTimeoutMillis: 5_000,
+    max: 4,
+  };
 }
 
 export async function ensureAnaPostgresSchema(client: PgPoolOrClient): Promise<void> {
