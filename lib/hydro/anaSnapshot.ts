@@ -11,6 +11,7 @@ import {
   type AnaReading,
   type AnaSnapshot,
 } from "./anaContract.ts";
+import { createSqliteAnaSharedStore, resolveAnaSharedStorePath } from "./anaSharedStore.ts";
 
 export function anaSnapshotLocation(env: Readonly<Record<string, string | undefined>> = process.env): { classification: AnaMode; path: string | null } {
   const classification = env.FLOODSIM_ANA_MODE === "synthetic" ? "synthetic" : "observed";
@@ -55,8 +56,20 @@ function hasEligibleStage(snapshot: AnaSnapshot, timestamp: number): boolean {
 export async function readAnaSnapshot(
   location = anaSnapshotLocation(),
   now: () => number = Date.now,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<AnaReading> {
   const { classification, path } = location;
+  const sharedStorePath = !path ? resolveAnaSharedStorePath(env) : null;
+  if (sharedStorePath && (env.FLOODSIM_ANA_MODE === "synthetic" || env.FLOODSIM_ANA_MODE === "observed")) {
+    const store = createSqliteAnaSharedStore({ path: sharedStorePath, now });
+    try {
+      return await store.readLatestSnapshot(classification, now);
+    } catch {
+      return { classification, status: "unavailable", snapshot: null };
+    } finally {
+      store.close?.();
+    }
+  }
   const snapshot = path ? await loadSnapshot(path) : null;
   const timestamp = now();
   const consultationAge = snapshot ? timestamp - Date.parse(snapshot.retrievedAt) : Infinity;
