@@ -85,6 +85,14 @@ async function loadSnapshot(path: string): Promise<AnaSnapshot | null> {
   }
 }
 
+function hasEligibleStage(snapshot: AnaSnapshot, timestamp: number): boolean {
+  const consultationAge = timestamp - Date.parse(snapshot.retrievedAt);
+  if (consultationAge < 0 || consultationAge >= ANA_WINDOW_MS) return false;
+  return snapshot.rows.some(
+    (row) => row.stageM !== null && timestamp - Date.parse(row.measuredAt) < ANA_WINDOW_MS,
+  );
+}
+
 export function computeAnaStaleConsultationMs(
   snapshot: Pick<AnaSnapshot, "cadenceMs"> | null | undefined,
   explicitStaleConsultationMs?: number,
@@ -202,7 +210,6 @@ export function validateAnaSnapshotUpdate(
   if (
     !isAnaSnapshot(snapshot) ||
     snapshot.classification !== classification ||
-    snapshot.rows.length === 0 ||
     Date.parse(snapshot.retrievedAt) > nowMs
   ) {
     throw new Error("ANA snapshot rejected");
@@ -320,7 +327,11 @@ export function createAnaUpdater(options: {
       }
       lastAttempt = now();
       const snapshot = await options.collect();
-      validateAnaSnapshotUpdate(previous, snapshot, options.classification, now());
+      const current = now();
+      if (!hasEligibleStage(snapshot, current) && previous && hasEligibleStage(previous, current)) {
+        return "skipped";
+      }
+      validateAnaSnapshotUpdate(previous, snapshot, options.classification, current);
       const temporary = `${options.path}.${randomUUID()}.tmp`;
       try {
         await writeFile(temporary, JSON.stringify(snapshot), {
