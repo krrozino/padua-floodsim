@@ -1,7 +1,6 @@
 import { createServer } from "node:http";
 import next from "next";
 import {
-  assertPathOutsideGit,
   openPrivateIneaArchiveSet,
   queryPrivateIneaArchive,
 } from "../lib/history/privateIneaArchive.ts";
@@ -34,7 +33,7 @@ for (let index = 0; index < args.length; index += 2) {
   });
 }
 
-const directory = assertPathOutsideGit(process.cwd());
+const directory = process.cwd();
 const stations = await openPrivateIneaArchiveSet({
   pairs,
   allowSyntheticFixture,
