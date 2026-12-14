@@ -21,6 +21,13 @@ export class AnaSharedStoreUnavailableError extends Error {
   }
 }
 
+export class AnaLeaseLostError extends Error {
+  constructor(message = "ANA channel lease lost or superseded by another owner") {
+    super(message);
+    this.name = "AnaLeaseLostError";
+  }
+}
+
 export interface AnaScheduleCoordinatorStatus {
   utcDate: string;
   dailyQueryCount: number;
@@ -33,6 +40,10 @@ export interface AnaScheduleCoordinatorStatus {
   lastExecutionId: string | null;
   atomicBackendConfigured: boolean;
 }
+
+export type AnaLeaseAcquireResult =
+  | { acquired: true }
+  | { acquired: false; reason: "cadence" | "lease_held"; owner?: string };
 
 export interface AnaScheduleCoordinator {
   readonly isAtomicBackend: boolean;
@@ -48,12 +59,32 @@ export interface AnaScheduleCoordinator {
   reserveDataQuery(
     utcDate: string,
     cap: number,
+    classification?: AnaMode,
   ): Promise<{ allowed: boolean; count: number; cap: number }>;
-  getStatus(utcDate: string, cap: number): Promise<AnaScheduleCoordinatorStatus>;
+  getStatus(
+    utcDate: string,
+    cap: number,
+    classification?: AnaMode,
+  ): Promise<AnaScheduleCoordinatorStatus>;
 }
 
 export interface AnaSharedMeasurementStore extends AnaScheduleCoordinator {
-  saveSnapshot(snapshot: AnaSnapshot): Promise<{ savedRows: number; skippedEmpty: boolean }>;
+  acquireLease(options: {
+    channelKey: string;
+    executionId: string;
+    ttlMs: number;
+    cadenceMs: number;
+  }): Promise<AnaLeaseAcquireResult>;
+  releaseLease(options: {
+    channelKey: string;
+    executionId: string;
+    outcome: "ok" | "error" | "budget_exhausted";
+    errorCode?: string | null;
+  }): Promise<void>;
+  saveSnapshot(
+    snapshot: AnaSnapshot,
+    fencing?: { channelKey: string; executionId: string },
+  ): Promise<{ savedRows: number; skippedEmpty: boolean }>;
   readLatestSnapshot(classification: AnaMode, now?: () => number): Promise<AnaReading>;
   close?(): void;
 }
@@ -83,7 +114,7 @@ export function createInMemoryAnaScheduleCoordinator(options?: {
   now?: () => number;
 }): AnaScheduleCoordinator {
   const now = options?.now ?? Date.now;
-  const countsByUtcDate = new Map<string, number>();
+  const countsByKey = new Map<string, number>();
   const completedExecutions = new Set<string>();
   const activeExecutions = new Set<string>();
 
@@ -132,7 +163,7 @@ export function createInMemoryAnaScheduleCoordinator(options?: {
       }
     },
 
-    async reserveDataQuery(utcDate: string, cap: number) {
+    async reserveDataQuery(utcDate: string, cap: number, classification: AnaMode = "observed") {
       if (
         !/^\d{4}-\d{2}-\d{2}$/.test(utcDate) ||
         !Number.isSafeInteger(cap) ||
@@ -141,19 +172,24 @@ export function createInMemoryAnaScheduleCoordinator(options?: {
       ) {
         throw new Error("ANA budget reservation parameters invalid");
       }
-      const current = countsByUtcDate.get(utcDate) ?? 0;
+      const key = `${utcDate}:${classification}`;
+      const current = countsByKey.get(key) ?? 0;
       if (current >= cap) {
         return { allowed: false, count: current, cap };
       }
       const next = current + 1;
-      countsByUtcDate.set(utcDate, next);
+      countsByKey.set(key, next);
       return { allowed: true, count: next, cap };
     },
 
-    async getStatus(utcDate: string, cap: number): Promise<AnaScheduleCoordinatorStatus> {
+    async getStatus(
+      utcDate: string,
+      cap: number,
+      classification: AnaMode = "observed",
+    ): Promise<AnaScheduleCoordinatorStatus> {
       return {
         utcDate,
-        dailyQueryCount: countsByUtcDate.get(utcDate) ?? 0,
+        dailyQueryCount: countsByKey.get(`${utcDate}:${classification}`) ?? 0,
         dailyQueryCap: cap,
         collectorStatus,
         lastRunAtUtc,

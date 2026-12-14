@@ -1,6 +1,7 @@
-import { ANA_POLL_MS, isAnaOffset, type AnaMode, type AnaSnapshot } from "./anaContract.ts";
+import { ANA_POLL_MS, ANA_STATION_ID, isAnaOffset, type AnaMode, type AnaSnapshot } from "./anaContract.ts";
 import {
   AnaBudgetExhaustedError,
+  AnaLeaseLostError,
   AnaSharedStoreUnavailableError,
   resolveAnaDailyQueryCap,
   type AnaSharedMeasurementStore,
@@ -9,7 +10,7 @@ import { normalizeAnaSeries } from "./anaSeries.ts";
 import { createAnaAdapter } from "./providers/anaAdapter.ts";
 
 export interface AnaSharedCollectionResult {
-  status: "saved" | "skipped_cadence" | "skipped_duplicate" | "skipped_empty";
+  status: "saved" | "skipped_cadence" | "skipped_lease" | "skipped_empty";
   dailyCount?: number;
   dailyCap?: number;
   savedRows?: number;
@@ -22,6 +23,7 @@ export async function runAnaSharedCollection(options: {
   env?: Readonly<Record<string, string | undefined>>;
   now?: () => number;
   officialCadenceMs?: number;
+  leaseTtlMs?: number;
   dailyQueryCap?: number;
   fetcher?: typeof fetch;
   collectSnapshot?: () => Promise<AnaSnapshot>;
@@ -29,6 +31,7 @@ export async function runAnaSharedCollection(options: {
   const env = options.env ?? process.env;
   const now = options.now ?? Date.now;
   const officialCadenceMs = options.officialCadenceMs ?? ANA_POLL_MS;
+  const leaseTtlMs = options.leaseTtlMs ?? 60_000;
   const store = options.store;
 
   if (!store || !store.isAtomicBackend) {
@@ -41,31 +44,28 @@ export async function runAnaSharedCollection(options: {
 
   const cap = options.dailyQueryCap ?? resolveAnaDailyQueryCap(env);
   const utcDate = new Date(now()).toISOString().slice(0, 10);
+  const channelKey = `${options.classification}:${ANA_STATION_ID}`;
 
-  const statusBefore = await store.getStatus(utcDate, cap);
-  if (statusBefore.lastSuccessAtUtc) {
-    const elapsed = now() - Date.parse(statusBefore.lastSuccessAtUtc);
-    if (elapsed >= 0 && elapsed < officialCadenceMs) {
-      return {
-        status: "skipped_cadence",
-        dailyCount: statusBefore.dailyQueryCount,
-        dailyCap: cap,
-      };
-    }
-  }
-
-  const claim = await store.claimExecution(options.executionId, utcDate);
-  if (claim !== "claimed") {
-    return { status: "skipped_duplicate" };
+  const lease = await store.acquireLease({
+    channelKey,
+    executionId: options.executionId,
+    ttlMs: leaseTtlMs,
+    cadenceMs: officialCadenceMs,
+  });
+  if (!lease.acquired) {
+    return {
+      status: lease.reason === "cadence" ? "skipped_cadence" : "skipped_lease",
+    };
   }
 
   let outcome: "ok" | "error" | "budget_exhausted" = "error";
   let errorCode: string | null = null;
   let reservedCount: number | undefined;
+  let releaseError: unknown = null;
 
   try {
     const beforeDataRequest = async () => {
-      const reservation = await store.reserveDataQuery(utcDate, cap);
+      const reservation = await store.reserveDataQuery(utcDate, cap, options.classification);
       reservedCount = reservation.count;
       if (!reservation.allowed) {
         throw new AnaBudgetExhaustedError(reservation.count, reservation.cap);
@@ -99,7 +99,10 @@ export async function runAnaSharedCollection(options: {
     }
 
     const snapshot = await collect();
-    const persisted = await store.saveSnapshot(snapshot);
+    const persisted = await store.saveSnapshot(snapshot, {
+      channelKey,
+      executionId: options.executionId,
+    });
     outcome = "ok";
     return {
       status: persisted.skippedEmpty ? "skipped_empty" : "saved",
@@ -117,6 +120,18 @@ export async function runAnaSharedCollection(options: {
     }
     throw error;
   } finally {
-    await store.releaseExecution(options.executionId, outcome, errorCode).catch(() => undefined);
+    try {
+      await store.releaseLease({
+        channelKey,
+        executionId: options.executionId,
+        outcome,
+        errorCode,
+      });
+    } catch (err) {
+      releaseError = err;
+    }
+    if (outcome === "ok" && releaseError instanceof AnaLeaseLostError) {
+      throw releaseError;
+    }
   }
 }
