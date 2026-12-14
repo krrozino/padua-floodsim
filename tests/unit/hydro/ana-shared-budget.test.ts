@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -431,4 +431,85 @@ test("PostgreSQL store uses pinned connection transactions and rolls back on int
   assert.equal(txLog[txLog.length - 1], "ROLLBACK");
   assert.equal(committed.observations.size, 0);
   assert.equal(releasedCount, 2);
+});
+
+
+test("CLI run-ana-snapshot blocks --observed --start without store, rejects relative store path, rejects --observed --ignore-cadence, and exits once on --run-once", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ana-cli-guards-"));
+  t.after(async () => rm(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, "guards.sqlite");
+  const cliPath = resolve(process.cwd(), "scripts/run-ana-snapshot.ts");
+
+  const startNoStore = await runNode(cliPath, ["--observed", "--start"], {
+    FLOODSIM_ANA_SHARED_STORE_PATH: undefined,
+    FLOODSIM_ANA_OBSERVED_SNAPSHOT: join(dir, "legacy.json"),
+    FLOODSIM_ENABLE_ANA_UPDATER: "true",
+    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+    FLOODSIM_ANA_IDENTIFIER: "id",
+    FLOODSIM_ANA_PASSWORD: "pw",
+  });
+  assert.notEqual(startNoStore.code, 0);
+  assert.match(startNoStore.stderr, /FLOODSIM_ANA_SHARED_STORE_PATH/);
+
+  const relativeStore = await runNode(cliPath, ["--synthetic", "--once"], {
+    FLOODSIM_ANA_SHARED_STORE_PATH: "relative-store.sqlite",
+  });
+  assert.notEqual(relativeStore.code, 0);
+  assert.match(relativeStore.stderr, /caminho absoluto/);
+
+  const obsIgnoreCadence = await runNode(cliPath, ["--observed", "--run-once", "--ignore-cadence"], {
+    FLOODSIM_ANA_SHARED_STORE_PATH: dbPath,
+    FLOODSIM_ENABLE_ANA_UPDATER: "true",
+    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+    FLOODSIM_ANA_IDENTIFIER: "id",
+    FLOODSIM_ANA_PASSWORD: "pw",
+  });
+  assert.notEqual(obsIgnoreCadence.code, 0);
+  assert.match(obsIgnoreCadence.stderr, /--ignore-cadence é exclusivo do modo sintético/);
+
+  const synRunOnce = await runNode(cliPath, ["--synthetic", "--run-once"], {
+    FLOODSIM_ANA_SHARED_STORE_PATH: dbPath,
+  });
+  assert.equal(synRunOnce.code, 0, synRunOnce.stderr);
+  assert.match(synRunOnce.stdout, /Snapshot ANA \(synthetic\): saved/);
+
+  const daemonDataDir = join(dir, "shared-daemon-data");
+  const child = spawn(
+    process.execPath,
+    [cliPath, "--synthetic", "--start", "--cadence-ms", "30000", "--data-dir", daemonDataDir],
+    {
+      cwd: process.cwd(),
+      env: { ...process.env, FLOODSIM_ANA_SHARED_STORE_PATH: dbPath },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  const pidPath = join(daemonDataDir, "collector.pid");
+  const deadline = Date.now() + 5_000;
+  let pidReady = false;
+  while (Date.now() < deadline) {
+    try {
+      await readFile(pidPath, "utf8");
+      pidReady = true;
+      break;
+    } catch {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+  assert.equal(pidReady, true, "Shared-store --start did not create collector.pid in time");
+
+  const statusRes = await runNode(cliPath, ["--status", "--data-dir", daemonDataDir], {
+    FLOODSIM_ANA_SHARED_STORE_PATH: dbPath,
+  });
+  assert.equal(statusRes.code, 0, statusRes.stderr);
+  assert.match(statusRes.stdout, /"running": true/);
+
+  const stopRes = await runNode(cliPath, ["--stop", "--stop-timeout-ms", "4000", "--data-dir", daemonDataDir], {
+    FLOODSIM_ANA_SHARED_STORE_PATH: dbPath,
+  });
+  assert.equal(stopRes.code, 0, stopRes.stderr);
+  const childExit = await new Promise<number | null>((resolveExit) => {
+    if (child.exitCode !== null) return resolveExit(child.exitCode);
+    child.once("exit", (code) => resolveExit(code));
+  });
+  assert.equal(childExit, 0);
 });

@@ -33,6 +33,7 @@ import {
   type AnaSessionStore,
 } from "../../../lib/hydro/providers/anaAdapter.ts";
 import { runCollectorCli } from "../../../scripts/run-ana-snapshot.ts";
+import { createSqliteAnaSharedStore } from "../../../lib/hydro/anaSharedStore.ts";
 
 const BASE_TIME = Date.parse("2026-06-01T15:06:00.000Z");
 
@@ -596,14 +597,14 @@ test("Local collector CLI preserves snapshot dir purity and supports --run-once,
   const dataFiles = await readdir(localDataDir);
   assert.ok(dataFiles.includes("collector_archive.sqlite"));
 
-  // 2. Observed mode respects 96/day budget cap without calling upstream when exhausted
-  const obsSnapshotPath = join(snapshotDir, "observed.json");
-  const obsArchive = openLocalArchive(localDataDir);
-  const today = new Date().toISOString().slice(0, 10);
+  // 2. Observed mode respects 96/day budget cap on shared store with --run-once without calling upstream when exhausted
+  const obsSharedPath = join(rootDir, "obs-shared.sqlite");
+  const obsSharedStore = createSqliteAnaSharedStore({ path: obsSharedPath, now: () => BASE_TIME });
+  const today = new Date(BASE_TIME).toISOString().slice(0, 10);
   for (let i = 0; i < ANA_MAX_DAILY_QUERIES; i += 1) {
-    obsArchive.incrementDailyQueryCount(today, ANA_STATION_ID);
+    await obsSharedStore.reserveDataQuery(today, ANA_MAX_DAILY_QUERIES, "observed");
   }
-  obsArchive.close();
+  obsSharedStore.close?.();
 
   let upstreamCalled = 0;
   const budgetExit = await runCollectorCli(
@@ -611,13 +612,14 @@ test("Local collector CLI preserves snapshot dir purity and supports --run-once,
     {
       ...process.env,
       FLOODSIM_ANA_MODE: "observed",
-      FLOODSIM_ANA_OBSERVED_SNAPSHOT: obsSnapshotPath,
-      FLOODSIM_LOCAL_DATA_DIR: localDataDir,
+      FLOODSIM_ANA_SHARED_STORE_PATH: obsSharedPath,
+      FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
       FLOODSIM_ENABLE_ANA_UPDATER: "true",
       FLOODSIM_ANA_IDENTIFIER: "id",
       FLOODSIM_ANA_PASSWORD: "pw",
     },
     {
+      now: () => BASE_TIME,
       fetcher: async () => {
         upstreamCalled += 1;
         return Response.json(samplePayload());
@@ -736,13 +738,36 @@ test("Collector CLI detalhada pipeline extracts Cota_Sensor/Nivel, rejects confl
     FLOODSIM_ANA_PASSWORD: "pw",
   };
 
-  // 1. Cota_Sensor with --endpoint detalhada
-  const sensorExit = await runCollectorCli(
-    ["--observed", "--run-once", "--endpoint", "detalhada"],
-    baseEnv,
+  // 1-3. Observed --endpoint detalhada is explicitly blocked in shared-coordination composition before any fetch
+  let detalhadaFetcherCalls = 0;
+  const detalhadaSharedPath = join(rootDir, "detalhada-shared.sqlite");
+  await assert.rejects(
+    runCollectorCli(
+      ["--observed", "--run-once", "--endpoint", "detalhada"],
+      {
+        ...baseEnv,
+        FLOODSIM_ANA_SHARED_STORE_PATH: detalhadaSharedPath,
+        FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+      },
+      {
+        now,
+        fetcher: async () => {
+          detalhadaFetcherCalls += 1;
+          return Response.json({ status: "OK", code: 200, items: [] });
+        },
+      },
+    ),
+    /detalhada.*bloqueado/,
+  );
+  assert.equal(detalhadaFetcherCalls, 0);
+
+  // 3b. Preserve detalhada normalization coverage (Cota_Sensor, Nivel, unmapped schema)
+  const normNow = new Date(Date.parse("2026-06-01T15:50:00.000Z"));
+  const normSensor = normalizeAnaSeries(
     {
-      now,
-      fetcher: makeFetcher([
+      status: "OK",
+      code: 200,
+      items: [
         {
           codigoestacao: ANA_STATION_ID,
           Data_Hora_Medicao: "2026-06-01 12:00:00.0",
@@ -750,26 +775,21 @@ test("Collector CLI detalhada pipeline extracts Cota_Sensor/Nivel, rejects confl
           Cota_Sensor: "245.5",
           Cota_Status: "0",
         },
-      ]),
+      ],
     },
+    normNow,
+    "-03:00",
+    "observed",
+    { endpointKind: "detalhada" },
   );
-  assert.equal(sensorExit, 0);
-  const savedSensor = JSON.parse(await readFile(snapshotPath, "utf8")) as AnaSnapshot;
-  assert.equal(savedSensor.endpointKind, "detalhada");
-  assert.equal(savedSensor.rows[0].rawStageCm, 245.5);
-  assert.equal(savedSensor.rows[0].stageM, 2.455);
+  assert.equal(normSensor.rows[0].rawStageCm, 245.5);
+  assert.equal(normSensor.rows[0].stageM, 2.455);
 
-  // 2. Nivel with FLOODSIM_ANA_ENDPOINT=detalhada
-  tick += 20 * 60_000;
-  const nivelExit = await runCollectorCli(
-    ["--observed", "--run-once"],
+  const normNivel = normalizeAnaSeries(
     {
-      ...baseEnv,
-      FLOODSIM_ANA_ENDPOINT: "detalhada",
-    },
-    {
-      now,
-      fetcher: makeFetcher([
+      status: "OK",
+      code: 200,
+      items: [
         {
           codigoestacao: ANA_STATION_ID,
           Data_Hora_Medicao: "2026-06-01 12:20:00.0",
@@ -777,35 +797,38 @@ test("Collector CLI detalhada pipeline extracts Cota_Sensor/Nivel, rejects confl
           Nivel: "251",
           Nivel_Status: "0",
         },
-      ]),
+      ],
     },
+    normNow,
+    "-03:00",
+    "observed",
+    { endpointKind: "detalhada" },
   );
-  assert.equal(nivelExit, 0);
-  const savedNivel = JSON.parse(await readFile(snapshotPath, "utf8")) as AnaSnapshot;
-  assert.equal(savedNivel.endpointKind, "detalhada");
-  assert.equal(savedNivel.rows[0].rawStageCm, 251);
-  assert.equal(savedNivel.rows[0].stageM, 2.51);
+  assert.equal(normNivel.rows[0].rawStageCm, 251);
+  assert.equal(normNivel.rows[0].stageM, 2.51);
 
-  // 3. Unmapped Detalhada schema fails closed and preserves last valid snapshot
-  tick += 20 * 60_000;
-  const unmappedExit = await runCollectorCli(
-    ["--observed", "--run-once", "--endpoint", "detalhada"],
-    baseEnv,
-    {
-      now,
-      fetcher: makeFetcher([
+  assert.throws(
+    () =>
+      normalizeAnaSeries(
         {
-          codigoestacao: ANA_STATION_ID,
-          Data_Hora_Medicao: "2026-06-01 12:40:00.0",
-          Data_Atualizacao: "2026-06-01 12:45:00.0",
-          CampoDesconhecido: "300",
+          status: "OK",
+          code: 200,
+          items: [
+            {
+              codigoestacao: ANA_STATION_ID,
+              Data_Hora_Medicao: "2026-06-01 12:40:00.0",
+              Data_Atualizacao: "2026-06-01 12:45:00.0",
+              CampoDesconhecido: "300",
+            },
+          ],
         },
-      ]),
-    },
+        normNow,
+        "-03:00",
+        "observed",
+        { endpointKind: "detalhada" },
+      ),
+    /ANA detailed contract invalid/,
   );
-  assert.equal(unmappedExit, 1);
-  const preserved = JSON.parse(await readFile(snapshotPath, "utf8")) as AnaSnapshot;
-  assert.equal(preserved.rows[0].rawStageCm, 251);
 
   // 4. normalizeAnaSeries Detalhada Chuva_Adotada valid vs conflicting_rainfall rejection
   const validRain = normalizeAnaSeries(

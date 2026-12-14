@@ -13,7 +13,7 @@ import {
   type AnaMode,
   type AnaSnapshot,
 } from "../lib/hydro/anaContract.ts";
-import { resolveAnaDailyQueryCap } from "../lib/hydro/anaScheduleCoordinator.ts";
+import { AnaBudgetExhaustedError, resolveAnaDailyQueryCap } from "../lib/hydro/anaScheduleCoordinator.ts";
 import { normalizeAnaSeries } from "../lib/hydro/anaSeries.ts";
 import { runAnaSharedCollection } from "../lib/hydro/anaSharedCollector.ts";
 import { createSqliteAnaSharedStore, resolveAnaSharedStorePath } from "../lib/hydro/anaSharedStore.ts";
@@ -47,6 +47,7 @@ export interface CollectorCliOptions {
   synthetic: boolean;
   observed: boolean;
   once: boolean;
+  ignoreCadence: boolean;
   runOnce: boolean;
   start: boolean;
   status: boolean;
@@ -69,6 +70,7 @@ export function parseCollectorArgs(
   let synthetic = false;
   let observed = false;
   let once = false;
+  let ignoreCadence = false;
   let runOnce = false;
   let start = false;
   let status = false;
@@ -102,6 +104,7 @@ export function parseCollectorArgs(
         once = true;
         break;
       case "--ignore-cadence":
+        ignoreCadence = true;
         break;
       case "--run-once":
         runOnce = true;
@@ -182,10 +185,15 @@ export function parseCollectorArgs(
     }
   }
 
+  if (ignoreCadence && !synthetic) {
+    throw new Error("--ignore-cadence é exclusivo do modo sintético (--synthetic).");
+  }
+
   return {
     synthetic,
     observed,
     once,
+    ignoreCadence,
     runOnce,
     start,
     status,
@@ -375,97 +383,162 @@ export async function runCollectorCli(
   const now = overrides?.now ?? Date.now;
 
 
-  const argSet = new Set(argv);
   const sharedStorePath = resolveAnaSharedStorePath(env);
-  if (
-    argSet.has("--observed") &&
-    argSet.has("--once") &&
-    !sharedStorePath &&
-    !env.FLOODSIM_ANA_OBSERVED_SNAPSHOT
-  ) {
-    throw new Error("Modo observado exige FLOODSIM_ANA_SHARED_STORE_PATH absoluto para coordenação atômica.");
+  if (env.FLOODSIM_ANA_SHARED_STORE_PATH?.trim() && !sharedStorePath) {
+    throw new Error("FLOODSIM_ANA_SHARED_STORE_PATH inválido: informe um caminho absoluto.");
+  }
+  if (!opts.status && !opts.stop && opts.observed) {
+    if (!sharedStorePath) {
+      throw new Error("Modo observado exige FLOODSIM_ANA_SHARED_STORE_PATH absoluto para coordenação atômica.");
+    }
+    if (opts.endpointKind === "detalhada") {
+      throw new Error("Modo observado com --endpoint detalhada ainda não possui coordenação compartilhada segura nesta composição e está bloqueado.");
+    }
   }
   if (
     sharedStorePath &&
-    !opts.start &&
     !opts.stop &&
     !opts.status &&
-    (argSet.has("--synthetic") || argSet.has("--observed"))
+    (opts.synthetic || opts.observed)
   ) {
-    const isSyntheticShared = argSet.has("--synthetic");
-    if (isSyntheticShared === argSet.has("--observed")) {
+    if (opts.synthetic === opts.observed) {
       throw new Error("Selecione exatamente um modo (--synthetic ou --observed).");
     }
-    if (!isSyntheticShared) {
+    const singleRun = opts.once || opts.runOnce;
+    if (!singleRun && opts.start && !opts.dataDir) {
+      throw new Error("Configure FLOODSIM_LOCAL_DATA_DIR ou --data-dir para usar --start.");
+    }
+    if (opts.observed) {
       const offset = env.FLOODSIM_ANA_SOURCE_OFFSET;
       const identifier = env.FLOODSIM_ANA_IDENTIFIER;
       const password = env.FLOODSIM_ANA_PASSWORD;
       if (!isAnaOffset(offset) || !identifier || !password || env.FLOODSIM_ENABLE_ANA_UPDATER !== "true") {
         throw new Error("Atualizador ANA desativado ou sem configuração operacional verificada.");
       }
-      const store = createSqliteAnaSharedStore({ path: sharedStorePath });
-      const cap = resolveAnaDailyQueryCap(env);
-      try {
-        do {
-          try {
-            const result = await runAnaSharedCollection({
-              executionId: randomUUID(),
-              classification: "observed",
-              store,
-              dailyQueryCap: cap,
-            });
-            console.log(`Snapshot ANA (observed): ${result.status}`);
-          } catch {
-            console.error("Falha ao atualizar snapshot ANA. O último snapshot válido foi preservado.");
-            if (argSet.has("--once")) return 1;
-          }
-          if (argSet.has("--once")) break;
-          await delay(ANA_POLL_MS);
-        } while (true);
-      } finally {
-        store.close?.();
-      }
-      return 0;
     } else {
       const fixturePath = env.FLOODSIM_ANA_SYNTHETIC_FIXTURE?.trim();
       if (fixturePath && !isAbsolute(fixturePath)) {
         throw new Error("FLOODSIM_ANA_SYNTHETIC_FIXTURE deve ser caminho absoluto.");
       }
-      const store = createSqliteAnaSharedStore({ path: sharedStorePath });
-      const cap = resolveAnaDailyQueryCap(env);
-      try {
-        do {
-          try {
+    }
+
+    const store = createSqliteAnaSharedStore({ path: sharedStorePath, now });
+    const cap = resolveAnaDailyQueryCap(env);
+    const fixturePath = env.FLOODSIM_ANA_SYNTHETIC_FIXTURE?.trim();
+    const sleepTotal = opts.synthetic && opts.start ? opts.cadenceMs : ANA_POLL_MS;
+    let pidFilePath: string | null = null;
+    let stopFilePath: string | null = null;
+    let stopRequested = false;
+    const onSignal = () => {
+      stopRequested = true;
+    };
+
+    try {
+      if (!singleRun && opts.start && opts.dataDir) {
+        mkdirSync(opts.dataDir, { recursive: true, mode: 0o700 });
+        pidFilePath = join(opts.dataDir, COLLECTOR_PID_FILENAME);
+        stopFilePath = join(opts.dataDir, COLLECTOR_STOP_FILENAME);
+
+        const existingPid = readPidRecord(pidFilePath);
+        if (existingPid && isProcessAlive(existingPid.pid) && existingPid.pid !== process.pid) {
+          throw new Error(`Coletor local já está ativo (PID ${existingPid.pid}).`);
+        }
+
+        rmSync(stopFilePath, { force: true });
+        writeFileSync(
+          pidFilePath,
+          JSON.stringify({
+            pid: process.pid,
+            startedAt: new Date(now()).toISOString(),
+            mode: opts.observed ? "observed" : "synthetic",
+            cadenceMs: sleepTotal,
+          } satisfies PidRecord),
+          { mode: 0o600 },
+        );
+        process.on("SIGINT", onSignal);
+        process.on("SIGTERM", onSignal);
+      }
+
+      let cycles = 0;
+      while (!stopRequested) {
+        if (stopFilePath && existsSync(stopFilePath)) {
+          break;
+        }
+        try {
+          if (opts.observed) {
+            const result = await runAnaSharedCollection({
+              executionId: randomUUID(),
+              classification: "observed",
+              store,
+              env,
+              now,
+              fetcher: overrides?.fetcher,
+              dailyQueryCap: cap,
+            });
+            console.log(`Snapshot ANA (observed): ${result.status}`);
+          } else {
             const result = await runAnaSharedCollection({
               executionId: randomUUID(),
               classification: "synthetic",
               store,
+              env,
+              now,
               dailyQueryCap: cap,
-              officialCadenceMs: argSet.has("--ignore-cadence") ? 0 : ANA_POLL_MS,
+              officialCadenceMs: opts.ignoreCadence ? 0 : ANA_POLL_MS,
               collectSnapshot: async () => {
-                if (argSet.has("--failure")) throw new Error("Falha sintética");
+                if (opts.failure) throw new Error("Falha sintética");
                 if (fixturePath) {
                   const raw = JSON.parse(await readFile(fixturePath, "utf8")) as unknown;
-                  return normalizeAnaSeries(raw, new Date(), "-03:00", "synthetic");
+                  return normalizeAnaSeries(raw, new Date(now()), "-03:00", "synthetic");
                 }
-                return createAnaSyntheticSnapshot(new Date(), {
-                  delayMinutes: argSet.has("--stale") ? 90 : 0,
-                  empty: argSet.has("--empty"),
+                return createAnaSyntheticSnapshot(new Date(now()), {
+                  delayMinutes: opts.stale ? 90 : 0,
+                  empty: opts.empty,
                 });
               },
             });
             console.log(`Snapshot ANA (synthetic): ${result.status}`);
-          } catch {
-            console.error("Falha ao atualizar snapshot ANA. O último snapshot válido foi preservado.");
-            if (argSet.has("--once")) return 1;
           }
-          if (argSet.has("--once")) break;
-          await delay(ANA_POLL_MS);
-        } while (true);
-      } finally {
-        store.close?.();
+        } catch (error) {
+          if (error instanceof AnaBudgetExhaustedError) {
+            console.warn(
+              opts.observed
+                ? "Orçamento diário ANA esgotado; consulta à origem bloqueada."
+                : "Orçamento diário ANA esgotado; consulta sintética bloqueada.",
+            );
+            if (singleRun) return 0;
+          } else {
+            console.error("Falha ao atualizar snapshot ANA. O último snapshot válido foi preservado.");
+            if (singleRun) return 1;
+          }
+        }
+        cycles += 1;
+        if (singleRun) break;
+        if (opts.maxCycles !== null && cycles >= opts.maxCycles) break;
+
+        const chunkMs = Math.min(1_000, Math.max(20, Math.floor(sleepTotal / 5)));
+        const sleepUntil = Date.now() + sleepTotal;
+        while (Date.now() < sleepUntil && !stopRequested) {
+          if (stopFilePath && existsSync(stopFilePath)) {
+            stopRequested = true;
+            break;
+          }
+          const remaining = sleepUntil - Date.now();
+          if (remaining <= 0) break;
+          await delay(Math.min(chunkMs, remaining));
+        }
       }
       return 0;
+    } finally {
+      process.off("SIGINT", onSignal);
+      process.off("SIGTERM", onSignal);
+      if (pidFilePath) {
+        await rm(pidFilePath, { force: true }).catch(() => undefined);
+      }
+      if (stopFilePath) {
+        await rm(stopFilePath, { force: true }).catch(() => undefined);
+      }
+      store.close?.();
     }
   }
 
