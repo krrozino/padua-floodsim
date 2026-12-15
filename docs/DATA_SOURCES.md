@@ -601,3 +601,15 @@ Estimativa futura produzida por modelo temporal validado e identificada por hori
 Dado fictício usado somente para desenvolvimento da interface.
 
 Essa classificação deve aparecer nos metadados e, quando relevante, na interface.
+
+---
+
+## Guia oficial do acervo histórico INEA (evidência recuperada em 2026-12-14)
+
+- **Referência recuperada:** guia oficial de monitoramento hidrometeorológico do INEA (`Orientações_Drive.pdf`, atualizado em `30/01/2023`), registrado na [Issue #37 (#7684570421)](https://github.com/krrozino/padua-floodsim/issues/37#issuecomment-7684570421).
+- **Regra oficial de relógio para séries telemétricas:**
+  - **Até 2014:** registros em **hora local** (`America/Sao_Paulo`, considerando o histórico oficial do Horário de Verão Brasileiro — `BRT UTC-3` vs `BRST UTC-2`; registros na hora ambígua de retorno do horário de verão ou com cabeçalho conflitante `UTC`/`GMT` permanecem excluídos da série UTC normalizada).
+  - **A partir de 2015:** registros em **UTC**.
+- **Classificação de verificação:** distinguir explicitamente séries **verificadas** (`Ajustado`, `Consolidado`) de séries **em verificação** (`Bruto`, `Suspeito`, `Invalidado`, `Ausente`).
+- **Separação de estações e referenciais:** manter inventário e séries separados entre `INEA-213042120` (Santo Antônio de Pádua, ref. cruzada ANA `58774000`), `INEA-BE7176FE` / `INEA-58789000` (Ponte Paraoquena, ref. cruzada ANA `58789000`) e `RHN-58790002` (ANA Santo Antônio de Pádua II), sem unir séries por nome ou acionar manchas SGB sem `crosswalkValidated = true`.
+- **Limites de direitos:** o guia documenta o acesso ao acervo, sem especificar licença de redistribuição pública ou contrato de coleta recorrente. O acervo privado permanece fora do pacote público (`scripts/run-private-inea-history.mjs` em loopback `127.0.0.1:3177` com `authorizationStatus = "blocked_authorization"` para exportações do acervo real e modo `--synthetic-fixture` para demonstração com fixture identificada).

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from hashlib import file_digest
 import json
 import math
@@ -31,6 +31,7 @@ HEADER_KEYS = {
     "quality": {"classificacao de dados de nivel", "classificacao nivel", "classificacao"},
 }
 QUALITY = {"bruto", "ajustado", "suspeito", "invalidado", "ausente", "consolidado"}
+VERIFIED_QUALITY = {"ajustado", "consolidado"}
 
 SCHEMA = """
 CREATE TABLE provenance (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -38,7 +39,8 @@ CREATE TABLE source_rows (
   sheet TEXT NOT NULL, row_number INTEGER NOT NULL, source_time_cell TEXT NOT NULL,
   timestamp_wall TEXT NOT NULL,
   timestamp_utc TEXT, clock_rule TEXT NOT NULL, level_raw_cm REAL, level_corrected_cm REAL,
-  origin TEXT, quality TEXT, PRIMARY KEY (sheet, row_number)
+  origin TEXT, quality TEXT, verification_state TEXT NOT NULL DEFAULT 'unverified',
+  PRIMARY KEY (sheet, row_number)
 );
 CREATE INDEX utc_index ON source_rows(timestamp_utc);
 CREATE VIEW normalized AS
@@ -53,9 +55,38 @@ SELECT s.timestamp_utc, s.sheet, s.row_number, s.clock_rule,
        CASE WHEN m.conflict = 0 THEN s.level_corrected_cm END AS level_corrected_cm,
        CASE WHEN m.conflict = 0 THEN s.origin END AS origin,
        CASE WHEN m.conflict = 0 THEN s.quality END AS quality,
+       CASE WHEN m.conflict = 0 THEN s.verification_state ELSE 'unverified' END AS verification_state,
        m.source_count, m.conflict
 FROM matched m JOIN source_rows s ON s.rowid = m.first_row;
 """
+
+
+# Official Brazilian Daylight Saving Time (BRST, UTC-2) windows under Decree 6.558/2008 (2008-2014).
+# End timestamp is the local wall-clock instant when 00:00 BRST steps back to 23:00 BRT.
+BRST_WINDOWS_2008_2014 = (
+    (datetime(2008, 10, 19, 0, 0), datetime(2009, 2, 15, 0, 0)),
+    (datetime(2009, 10, 18, 0, 0), datetime(2010, 2, 21, 0, 0)),
+    (datetime(2010, 10, 17, 0, 0), datetime(2011, 2, 20, 0, 0)),
+    (datetime(2011, 10, 16, 0, 0), datetime(2012, 2, 26, 0, 0)),
+    (datetime(2012, 10, 21, 0, 0), datetime(2013, 2, 17, 0, 0)),
+    (datetime(2013, 10, 20, 0, 0), datetime(2014, 2, 16, 0, 0)),
+    (datetime(2014, 10, 19, 0, 0), datetime(2015, 2, 22, 0, 0)),
+)
+
+
+def resolve_pre_2015_local_clock(naive_dt: datetime) -> tuple[str | None, str]:
+    """Convert pre-2015 INEA local wall time (BRT/BRST) to UTC, rejecting DST folds."""
+    if naive_dt.year < 2008:
+        return None, "local_dst_unconfirmed"
+    for start_dt, end_dt in BRST_WINDOWS_2008_2014:
+        fold_start = end_dt - timedelta(hours=1)
+        if fold_start <= naive_dt < end_dt:
+            return None, "local_dst_ambiguous"
+        if start_dt <= naive_dt < fold_start:
+            utc_dt = naive_dt + timedelta(hours=2)
+            return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), "local_brst_to_utc"
+    utc_dt = naive_dt + timedelta(hours=3)
+    return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), "local_brt_to_utc"
 
 
 def normalize_label(value):
@@ -175,19 +206,29 @@ def read_sheet(book, path, year, station, shared, reports):
             continue
         original = date.isoformat(timespec="seconds")
         stats["year_mismatch"] += known_mismatch
-        # The institutional period rule and the early Ponte UTC headers disagree.
-        # Neither an assumed offset nor a DST fold may enter the UTC series.
+        # Official INEA guide (30/01/2023): <= 2014 is local time (BRT/BRST), >= 2015 is UTC.
+        # Early Ponte UTC headers before 2015 still conflict with the guide and stay excluded.
         explicit_utc = "utc" in columns["clock"][1] or "gmt" in columns["clock"][1]
-        utc = original + "Z" if date.year >= 2015 and explicit_utc else None
         if date.year >= 2015:
+            utc = original + "Z" if explicit_utc else None
             clock = "utc_archive" if utc else "unmarked_clock"
+        elif explicit_utc:
+            utc = None
+            clock = "unresolved_header_conflict"
         else:
-            clock = "unresolved_header_conflict" if explicit_utc else "local_unresolved"
+            utc, clock = resolve_pre_2015_local_clock(date)
         quality = normalize_label(value("quality"))
         origin = normalize_label(value("origin"))
+        safe_origin = origin if origin in QUALITY else None
+        safe_quality = quality if quality in QUALITY else None
+        verification_state = (
+            "verified"
+            if (safe_quality in VERIFIED_QUALITY or (safe_quality is None and safe_origin in VERIFIED_QUALITY))
+            else "unverified"
+        )
         stats["rows"] += 1
         yield (year, number, text, original, utc, clock, raw, corrected,
-               origin if origin in QUALITY else None, quality if quality in QUALITY else None)
+               safe_origin, safe_quality, verification_state)
     if columns is None:
         raise ValueError(f"Aba {year} sem cabeçalho contratado")
 
@@ -240,7 +281,7 @@ def import_history(source, destination, station, expected_sha256, synthetic=Fals
                         table = xml_part(book, "xl/sharedStrings.xml", 16 * 1024 * 1024)
                         shared = ["".join(node.text or "" for node in entry.iter(NS + "t")) for entry in table]
                     for year, path in sheet_paths(book):
-                        database.executemany("INSERT INTO source_rows VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        database.executemany("INSERT INTO source_rows VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                                              read_sheet(book, path, year, station, shared, reports))
                     if not reports or not sum(row["rows"] for row in reports.values()):
                         raise ValueError("Nenhuma leitura em abas anuais")
@@ -252,7 +293,8 @@ def import_history(source, destination, station, expected_sha256, synthetic=Fals
                         "classification": "synthetic_fixture" if synthetic else "private_inea_archive",
                         "source_file": source.name, "source_sha256": digest,
                         "unit_original": "m", "unit_normalized": "cm",
-                        "parser_version": "inea-archive-xlsx-v1",
+                        "parser_version": "inea-archive-xlsx-v2",
+                        "clock_guide": "INEA Orientações_Drive 2023-01-30 (<=2014 BRT/BRST, >=2015 UTC)",
                         "source_authority": "OuvERJ SEI 147848645 / 147847915",
                         "sheets": json.dumps(reports, sort_keys=True),
                     }.items())

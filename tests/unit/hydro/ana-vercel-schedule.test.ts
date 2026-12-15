@@ -4,10 +4,19 @@ import type { RuntimeCache } from "@vercel/functions";
 import {
   ANA_POLL_MS,
   ANA_RUNTIME_CACHE_TTL_S,
+  ANA_SCHEDULE_CADENCE_MS,
   ANA_SCHEDULE_STALE_MS,
+  ANA_STALE_MS,
   ANA_UNCONFIRMED_OFFSET,
   ANA_WINDOW_MS,
+  type AnaStage,
 } from "../../../lib/hydro/anaContract.ts";
+import {
+  createPostgresAnaSharedStore,
+  type PgClientConnection,
+  type PgPoolOrClient,
+  type PgQueryResult,
+} from "../../../lib/hydro/anaPostgresStore.ts";
 import {
   anaRuntimeCacheClassification,
   buildAnaRuntimeCacheNamespace,
@@ -16,6 +25,7 @@ import {
 } from "../../../lib/hydro/anaRuntimeCache.ts";
 import { normalizeAnaSeries } from "../../../lib/hydro/anaSeries.ts";
 import { createAnaSchedulePostHandler, DEFAULT_ANA_SCHEDULE_NAME, runAnaScheduledCollection } from "../../../lib/hydro/anaScheduleCollector.ts";
+import { handleHydroObservationsRequest } from "../../../lib/hydro/httpPolicy.ts";
 
 const BASE_TIME = Date.parse("2026-12-07T18:00:00.000Z");
 
@@ -79,6 +89,124 @@ function makeScheduleRequest(overrides: Record<string, string> = {}): Request {
     method: "POST",
     headers,
   });
+}
+
+function createFakePgPool() {
+  let leaseOwner = "";
+  let leaseExpires = "";
+  let lastSuccess: string | null = null;
+  let leasePresent = false;
+  let budgetCount = 0;
+  const meta = new Map<string, string>();
+  const observations = new Map<string, AnaStage>();
+  let txLock: Promise<void> = Promise.resolve();
+
+  const runQuery = async <T = Record<string, unknown>>(
+    text: string,
+    values: unknown[] = [],
+  ): Promise<PgQueryResult<T>> => {
+    const sql = text.trim();
+    if (sql.startsWith("INSERT INTO ana_leases") && sql.includes("DO NOTHING")) {
+      if (!leasePresent) {
+        leasePresent = true;
+        leaseOwner = "";
+        leaseExpires = String(values[1]);
+      }
+      return { rows: [], rowCount: 0 };
+    }
+    if (sql.includes("FROM ana_leases WHERE channel_key = $1 FOR UPDATE")) {
+      if (!leasePresent) return { rows: [] };
+      return {
+        rows: [
+          {
+            owner_execution_id: leaseOwner,
+            expires_at_utc: leaseExpires,
+            last_success_at_utc: lastSuccess,
+          } as T,
+        ],
+      };
+    }
+    if (sql.startsWith("INSERT INTO ana_leases")) {
+      leasePresent = true;
+      leaseOwner = String(values[1]);
+      leaseExpires = String(values[3]);
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.startsWith("UPDATE ana_leases")) {
+      leaseOwner = "";
+      leaseExpires = String(values[0]);
+      if (values[1] === "ok") lastSuccess = String(values[0]);
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.startsWith("INSERT INTO ana_budget_daily")) {
+      const cap = Number(values[2]);
+      if (budgetCount < cap) {
+        budgetCount += 1;
+        return { rows: [{ query_count: budgetCount } as T], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    }
+    if (sql.startsWith("SELECT query_count FROM ana_budget_daily")) {
+      return { rows: [{ query_count: budgetCount } as T] };
+    }
+    if (sql.startsWith("SELECT 1 AS found FROM ana_observations")) {
+      return { rows: observations.size > 0 ? [{ found: 1 } as T] : [] };
+    }
+    if (sql.startsWith("INSERT INTO ana_observations")) {
+      const measuredAt = String(values[2]);
+      observations.set(measuredAt, {
+        measuredAt,
+        updatedAt: values[3] ? String(values[3]) : null,
+        stageM: values[4] === null ? null : Number(values[4]),
+      });
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.startsWith("SELECT measured_at_utc, updated_at_utc, stage_m")) {
+      const minMeasured = String(values[3]);
+      const rows = [...observations.values()]
+        .filter((row) => row.measuredAt > minMeasured)
+        .sort((a, b) => b.measuredAt.localeCompare(a.measuredAt))
+        .map((row) => ({
+          measured_at_utc: row.measuredAt,
+          updated_at_utc: row.updatedAt,
+          stage_m: row.stageM,
+        }));
+      return { rows: rows as T[] };
+    }
+    if (sql.startsWith("INSERT INTO ana_collector_meta")) {
+      if (values.length === 2) {
+        meta.set(String(values[0]), String(values[1]));
+      }
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.startsWith("SELECT meta_key, meta_value FROM ana_collector_meta WHERE meta_key IN")) {
+      const k1 = String(values[0]);
+      const k2 = String(values[1]);
+      const rows: Array<{ meta_key: string; meta_value: string }> = [];
+      if (meta.has(k1)) rows.push({ meta_key: k1, meta_value: meta.get(k1)! });
+      if (meta.has(k2)) rows.push({ meta_key: k2, meta_value: meta.get(k2)! });
+      return { rows: rows as T[] };
+    }
+    if (sql.startsWith("SELECT meta_value FROM ana_collector_meta WHERE meta_key = $1")) {
+      const k = String(values[0]);
+      return { rows: meta.has(k) ? [{ meta_value: meta.get(k)! } as T] : [] };
+    }
+    return { rows: [], rowCount: 0 };
+  };
+
+  const pool: PgPoolOrClient = {
+    query: runQuery,
+    async connect(): Promise<PgClientConnection> {
+      let releaseTx!: () => void;
+      const prev = txLock;
+      txLock = new Promise<void>((r) => {
+        releaseTx = r;
+      });
+      await prev;
+      return { query: runQuery, release: () => releaseTx() };
+    },
+  };
+  return { pool, getBudgetCount: () => budgetCount, getObservationCount: () => observations.size };
 }
 
 function anaPayload(minute: string, stageCm: string | null) {
@@ -187,6 +315,7 @@ test("schedule collector writes 24h TTL, respects Vercel jitter stale window, an
   let tick = BASE_TIME;
   const now = () => tick;
   const cache = new FakeRuntimeCache(now);
+  const fakePg = createFakePgPool();
   const env = {
     VERCEL_PROJECT_ID: "prj_floodsim",
     VERCEL_ENV: "preview",
@@ -194,6 +323,7 @@ test("schedule collector writes 24h TTL, respects Vercel jitter stale window, an
     FLOODSIM_ANA_MODE: "observed",
     FLOODSIM_ANA_RUNTIME_CACHE: "true",
     FLOODSIM_ENABLE_ANA_UPDATER: "true",
+    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
   };
 
   assert.equal((await readAnaRuntimeCache({ env, cache, now })).status, "unavailable");
@@ -204,48 +334,80 @@ test("schedule collector writes 24h TTL, respects Vercel jitter stale window, an
     env,
     cache,
     now,
+    postgresClient: fakePg.pool,
     collectObserved: async () => {
       if (shouldFail) throw new Error("ANA upstream 503");
-      return normalizeAnaSeries(anaPayload("00", stageCm), new Date(tick), ANA_UNCONFIRMED_OFFSET, "observed");
+      return normalizeAnaSeries(anaPayload("00", stageCm), new Date(tick), "-03:00", "observed");
     },
   });
 
   const first = await handler(makeScheduleRequest());
   assert.equal(first.status, 200);
-  const stored = [...cache.store.values()][0];
-  assert.equal(stored.ttl, ANA_RUNTIME_CACHE_TTL_S);
+  assert.equal(fakePg.getBudgetCount(), 1);
+  assert.equal(fakePg.getObservationCount(), 1);
 
-  // Within Vercel Schedules 15m cadence + 15m jitter (20m > 2*ANA_POLL_MS local, still fresh on Vercel)
+  // Within Vercel Schedules 15m cadence + 15m jitter: persisted PostgreSQL reading stays available
   tick = BASE_TIME + 20 * 60_000;
-  assert.ok(tick - BASE_TIME > 2 * ANA_POLL_MS);
-  const withinJitter = await readAnaRuntimeCache({ env, cache, now });
-  assert.equal(withinJitter.status, "fresh");
-  assert.equal(withinJitter.snapshot?.sourceOffset, ANA_UNCONFIRMED_OFFSET);
-  assert.equal(withinJitter.snapshot?.rows[0].stageM, 1.25);
+  const afterJitter = await handleHydroObservationsRequest(
+    new URLSearchParams("provider=ana&station=58790002"),
+    { FLOODSIM_ANA_MODE: "observed" },
+    now,
+    { postgresClient: fakePg.pool },
+  );
+  assert.equal(afterJitter.status, 200);
+  const afterJitterBody = afterJitter.body as {
+    classification: string;
+    snapshot: { sourceOffset: string; rows: AnaStage[] };
+  };
+  assert.equal(afterJitterBody.classification, "observed");
+  assert.equal(afterJitterBody.snapshot.sourceOffset, "-03:00");
+  assert.equal(afterJitterBody.snapshot.rows[0].stageM, 1.25);
 
-  // Failure must preserve the last valid copy
+  // Failure must preserve the last valid persisted snapshot
   shouldFail = true;
-  await assert.rejects(handler(makeScheduleRequest()), /ANA upstream 503/);
-  const preserved = await readAnaRuntimeCache({ env, cache, now });
-  assert.equal(preserved.status, "fresh");
-  assert.equal(preserved.snapshot?.rows[0].stageM, 1.25);
+  await assert.rejects(handler(makeScheduleRequest({ "ce-id": "exec-002" })), /ANA upstream 503/);
+  const preserved = await handleHydroObservationsRequest(
+    new URLSearchParams("provider=ana&station=58790002"),
+    { FLOODSIM_ANA_MODE: "observed" },
+    now,
+    { postgresClient: fakePg.pool },
+  );
+  assert.equal(preserved.status, 200);
+  assert.equal((preserved.body as { snapshot: { rows: AnaStage[] } }).snapshot.rows[0].stageM, 1.25);
 
-  // Beyond cadence + jitter + margin (35m) becomes stale
-  tick = BASE_TIME + ANA_SCHEDULE_STALE_MS;
-  const stale = await readAnaRuntimeCache({ env, cache, now });
-  assert.equal(stale.status, "stale");
-  assert.equal(stale.snapshot?.rows[0].stageM, 1.25);
+  // Beyond ANA_STALE_MS becomes stale but remains readable
+  tick = BASE_TIME + ANA_STALE_MS + 60_000;
+  const stale = await handleHydroObservationsRequest(
+    new URLSearchParams("provider=ana&station=58790002"),
+    { FLOODSIM_ANA_MODE: "observed" },
+    now,
+    { postgresClient: fakePg.pool },
+  );
+  assert.equal(stale.status, 200);
+  assert.equal((stale.body as { status: string }).status, "stale");
 
-  // Recovery updates cache back to fresh
+  // Recovery updates persisted snapshot back to fresh (including valid 0 m)
   shouldFail = false;
   stageCm = "0";
-  const recovered = await handler(makeScheduleRequest());
+  const recovered = await handler(makeScheduleRequest({ "ce-id": "exec-003" }));
   assert.equal(recovered.status, 200);
-  const freshAgain = await readAnaRuntimeCache({ env, cache, now });
-  assert.equal(freshAgain.status, "fresh");
-  assert.equal(freshAgain.snapshot?.rows[0].stageM, 0);
+  const freshAgain = await handleHydroObservationsRequest(
+    new URLSearchParams("provider=ana&station=58790002"),
+    { FLOODSIM_ANA_MODE: "observed" },
+    now,
+    { postgresClient: fakePg.pool },
+  );
+  assert.equal(freshAgain.status, 200);
+  assert.equal((freshAgain.body as { snapshot: { rows: AnaStage[] } }).snapshot.rows[0].stageM, 0);
 
-  // Rejecting invalid/empty update preserves previous valid copy
+  // Rejecting invalid/empty update in Runtime Cache preserves previous valid copy
+  await refreshAnaRuntimeCache({
+    classification: "observed",
+    env,
+    cache,
+    now,
+    collect: async () => normalizeAnaSeries(anaPayload("00", "0"), new Date(tick), ANA_UNCONFIRMED_OFFSET, "observed"),
+  });
   await assert.rejects(
     refreshAnaRuntimeCache({
       classification: "observed",
@@ -267,13 +429,14 @@ test("cold observed schedule invocations reuse sealed session, renew before 60m,
   let tick = BASE_TIME;
   const now = () => tick;
   const cache = new FakeRuntimeCache(now);
+  const fakePg = createFakePgPool();
   const env = {
     VERCEL_PROJECT_ID: "prj_floodsim",
     VERCEL_ENV: "preview",
     FLOODSIM_ANA_CACHE_NAMESPACE: "test-session-01",
     FLOODSIM_ANA_MODE: "observed",
-    FLOODSIM_ANA_RUNTIME_CACHE: "true",
     FLOODSIM_ENABLE_ANA_UPDATER: "true",
+    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
     FLOODSIM_ANA_IDENTIFIER: "academic-user",
     FLOODSIM_ANA_PASSWORD: "academic-password",
     FLOODSIM_ANA_SESSION_SECRET: "server-only-session-secret-32bytes",
@@ -314,7 +477,10 @@ test("cold observed schedule invocations reuse sealed session, renew before 60m,
   };
 
   // Cold invocation 1: authenticates once and seals token in cache (never plaintext)
-  assert.equal(await runAnaScheduledCollection(metadata, { env, cache, now, fetcher }), "saved");
+  assert.equal(
+    await runAnaScheduledCollection(metadata, { env, cache, now, fetcher, postgresClient: fakePg.pool }),
+    "saved",
+  );
   assert.equal(authCalls, 1);
   assert.equal(dataCalls, 1);
   const serializedCache = JSON.stringify([...cache.store.entries()]);
@@ -322,13 +488,25 @@ test("cold observed schedule invocations reuse sealed session, renew before 60m,
 
   // Cold invocation 2 at +15m: reuses sealed session without calling /OAUth/v1
   tick = BASE_TIME + 15 * 60_000;
-  assert.equal(await runAnaScheduledCollection(metadata, { env, cache, now, fetcher }), "saved");
+  assert.equal(
+    await runAnaScheduledCollection(
+      { ...metadata, executionId: "exec-002" },
+      { env, cache, now, fetcher, postgresClient: fakePg.pool },
+    ),
+    "saved",
+  );
   assert.equal(authCalls, 1);
   assert.equal(dataCalls, 2);
 
   // Cold invocation 3 at +55m (before 60m expiry): renews session with margin
   tick = BASE_TIME + 55 * 60_000;
-  assert.equal(await runAnaScheduledCollection(metadata, { env, cache, now, fetcher }), "saved");
+  assert.equal(
+    await runAnaScheduledCollection(
+      { ...metadata, executionId: "exec-003" },
+      { env, cache, now, fetcher, postgresClient: fakePg.pool },
+    ),
+    "saved",
+  );
   assert.equal(authCalls, 2);
   assert.equal(dataCalls, 3);
 
@@ -336,7 +514,10 @@ test("cold observed schedule invocations reuse sealed session, renew before 60m,
   tick = BASE_TIME + 70 * 60_000;
   forceData401 = true;
   await assert.rejects(
-    runAnaScheduledCollection(metadata, { env, cache, now, fetcher }),
+    runAnaScheduledCollection(
+      { ...metadata, executionId: "exec-004" },
+      { env, cache, now, fetcher, postgresClient: fakePg.pool },
+    ),
     /ANA request unsuccessful/,
   );
   assert.equal(authCalls, 2);
@@ -345,11 +526,18 @@ test("cold observed schedule invocations reuse sealed session, renew before 60m,
   // Next invocation after 401 authorizes a clean single renewal
   forceData401 = false;
   tick = BASE_TIME + 85 * 60_000;
-  assert.equal(await runAnaScheduledCollection(metadata, { env, cache, now, fetcher }), "saved");
+  assert.equal(
+    await runAnaScheduledCollection(
+      { ...metadata, executionId: "exec-005" },
+      { env, cache, now, fetcher, postgresClient: fakePg.pool },
+    ),
+    "saved",
+  );
   assert.equal(authCalls, 3);
   assert.equal(dataCalls, 5);
 
   // Storage failure must fail closed before calling /OAUth/v1 (no login loop)
+  tick = BASE_TIME + 100 * 60_000;
   const brokenCache: RuntimeCache = {
     async get() {
       throw new Error("Runtime cache unavailable");
@@ -361,22 +549,34 @@ test("cold observed schedule invocations reuse sealed session, renew before 60m,
     async expireTag() {},
   };
   await assert.rejects(
-    runAnaScheduledCollection(metadata, { env, cache: brokenCache, now, fetcher }),
+    runAnaScheduledCollection(
+      { ...metadata, executionId: "exec-006" },
+      { env, cache: brokenCache, now, fetcher, postgresClient: fakePg.pool },
+    ),
     /Runtime cache unavailable/,
   );
   assert.equal(authCalls, 3);
 
-  // Missing session secret fails closed before calling /OAUth/v1
+  // A PostgreSQL-only deployment still requires the sealed session before connecting or fetching.
+  tick = BASE_TIME + 115 * 60_000;
   await assert.rejects(
-    runAnaScheduledCollection(metadata, {
-      env: { ...env, FLOODSIM_ANA_SESSION_SECRET: undefined },
-      cache,
-      now,
-      fetcher,
-    }),
+    runAnaScheduledCollection(
+      { ...metadata, executionId: "exec-007" },
+      {
+        env: {
+          ...env,
+          FLOODSIM_ANA_SESSION_SECRET: undefined,
+          FLOODSIM_ANA_SHARED_POSTGRES_URL: "postgresql://u:p@127.0.0.1:59999/db?sslmode=require",
+        },
+        cache,
+        now,
+        fetcher,
+      },
+    ),
     /session secret/,
   );
   assert.equal(authCalls, 3);
+  assert.equal(dataCalls, 5);
 });
 
 test("readable cache refusing writes prevents repeated ANA logins, including failure after successful probe, and recovers", async () => {
@@ -408,6 +608,7 @@ test("readable cache refusing writes prevents repeated ANA logins, including fai
     },
   };
 
+  const fakePg = createFakePgPool();
   const env = {
     VERCEL_PROJECT_ID: "prj_floodsim",
     VERCEL_ENV: "preview",
@@ -415,6 +616,7 @@ test("readable cache refusing writes prevents repeated ANA logins, including fai
     FLOODSIM_ANA_MODE: "observed",
     FLOODSIM_ANA_RUNTIME_CACHE: "true",
     FLOODSIM_ENABLE_ANA_UPDATER: "true",
+    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
     FLOODSIM_ANA_IDENTIFIER: "academic-user",
     FLOODSIM_ANA_PASSWORD: "academic-password",
     FLOODSIM_ANA_SESSION_SECRET: "server-only-session-secret-32bytes",
@@ -450,7 +652,10 @@ test("readable cache refusing writes prevents repeated ANA logins, including fai
   // 1. Readable cache rejecting writes: 3 successive cold invocations must make 0 OAuth calls
   for (let i = 0; i < 3; i += 1) {
     await assert.rejects(
-      runAnaScheduledCollection(metadata, { env, cache: flakyCache, now, fetcher }),
+      runAnaScheduledCollection(
+        { ...metadata, executionId: `exec-rej-${i}` },
+        { env, cache: flakyCache, now, fetcher, postgresClient: fakePg.pool },
+      ),
       /Cache write rejected/,
     );
     tick += 15 * 60_000;
@@ -461,7 +666,10 @@ test("readable cache refusing writes prevents repeated ANA logins, including fai
   // 2. Readable cache silently dropping writes: probe catches it with 0 OAuth calls
   writeMode = "drop";
   await assert.rejects(
-    runAnaScheduledCollection(metadata, { env, cache: flakyCache, now, fetcher }),
+    runAnaScheduledCollection(
+      { ...metadata, executionId: "exec-drop" },
+      { env, cache: flakyCache, now, fetcher, postgresClient: fakePg.pool },
+    ),
     /not writable/,
   );
   assert.equal(authCalls, 0);
@@ -469,7 +677,10 @@ test("readable cache refusing writes prevents repeated ANA logins, including fai
   // 3. Write unavailability begins right after a successful probe
   writeMode = "fail-after-probe";
   await assert.rejects(
-    runAnaScheduledCollection(metadata, { env, cache: flakyCache, now, fetcher }),
+    runAnaScheduledCollection(
+      { ...metadata, executionId: "exec-fail-after" },
+      { env, cache: flakyCache, now, fetcher, postgresClient: fakePg.pool },
+    ),
     /Cache write failed after probe/,
   );
   assert.equal(probeWrites, 1);
@@ -479,12 +690,18 @@ test("readable cache refusing writes prevents repeated ANA logins, including fai
   writeMode = "reject";
   tick += 15 * 60_000;
   await assert.rejects(
-    runAnaScheduledCollection(metadata, { env, cache: flakyCache, now, fetcher }),
+    runAnaScheduledCollection(
+      { ...metadata, executionId: "exec-rej-a" },
+      { env, cache: flakyCache, now, fetcher, postgresClient: fakePg.pool },
+    ),
     /Cache write rejected/,
   );
   tick += 15 * 60_000;
   await assert.rejects(
-    runAnaScheduledCollection(metadata, { env, cache: flakyCache, now, fetcher }),
+    runAnaScheduledCollection(
+      { ...metadata, executionId: "exec-rej-b" },
+      { env, cache: flakyCache, now, fetcher, postgresClient: fakePg.pool },
+    ),
     /Cache write rejected/,
   );
   assert.equal(authCalls, 1);
@@ -492,10 +709,222 @@ test("readable cache refusing writes prevents repeated ANA logins, including fai
   // 4. Recovery: writes succeed, authenticates once, and next cold invocation reuses sealed session
   writeMode = "ok";
   tick += 15 * 60_000;
-  assert.equal(await runAnaScheduledCollection(metadata, { env, cache: flakyCache, now, fetcher }), "saved");
+  assert.equal(
+    await runAnaScheduledCollection(
+      { ...metadata, executionId: "exec-rec-1" },
+      { env, cache: flakyCache, now, fetcher, postgresClient: fakePg.pool },
+    ),
+    "saved",
+  );
   assert.equal(authCalls, 2);
 
   tick += 15 * 60_000;
-  assert.equal(await runAnaScheduledCollection(metadata, { env, cache: flakyCache, now, fetcher }), "saved");
+  assert.equal(
+    await runAnaScheduledCollection(
+      { ...metadata, executionId: "exec-rec-2" },
+      { env, cache: flakyCache, now, fetcher, postgresClient: fakePg.pool },
+    ),
+    "saved",
+  );
   assert.equal(authCalls, 2);
+});
+
+test("observed scheduled collection fails closed before egress without PostgreSQL, confirmed offset, or valid cadence", async () => {
+  let fetchCalls = 0;
+  const inertFetcher: typeof fetch = async () => {
+    fetchCalls += 1;
+    throw new Error("inertFetcher must not be called");
+  };
+  const metadata = {
+    scheduleId: "sched-001",
+    executionId: "exec-fail-01",
+    name: DEFAULT_ANA_SCHEDULE_NAME,
+    namespace: "default",
+    scheduledAt: new Date(BASE_TIME),
+    source: "static" as const,
+    expression: "*/15 * * * *",
+  };
+  const baseEnv = {
+    VERCEL_ENV: "preview",
+    FLOODSIM_ANA_MODE: "observed",
+    FLOODSIM_ANA_RUNTIME_CACHE: "true",
+    FLOODSIM_ENABLE_ANA_UPDATER: "true",
+    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+    FLOODSIM_ANA_IDENTIFIER: "academic-user",
+    FLOODSIM_ANA_PASSWORD: "academic-password",
+  };
+
+  // 1. Missing PostgreSQL backend
+  await assert.rejects(
+    runAnaScheduledCollection(metadata, { env: baseEnv, fetcher: inertFetcher }),
+    /FLOODSIM_ANA_SHARED_POSTGRES_URL/,
+  );
+
+  // 2. Missing or unconfirmed source offset
+  const fakePg = createFakePgPool();
+  await assert.rejects(
+    runAnaScheduledCollection(metadata, {
+      env: { ...baseEnv, FLOODSIM_ANA_SOURCE_OFFSET: ANA_UNCONFIRMED_OFFSET },
+      fetcher: inertFetcher,
+      postgresClient: fakePg.pool,
+    }),
+    /offset/,
+  );
+
+  // 3. Invalid cadence (< ANA_POLL_MS)
+  await assert.rejects(
+    runAnaScheduledCollection(metadata, {
+      env: { ...baseEnv, FLOODSIM_ANA_SCHEDULE_CADENCE_MS: "1000" },
+      fetcher: inertFetcher,
+      postgresClient: fakePg.pool,
+    }),
+    /cadence/,
+  );
+
+  // 4. Updater disabled
+  await assert.rejects(
+    runAnaScheduledCollection(metadata, {
+      env: { ...baseEnv, FLOODSIM_ENABLE_ANA_UPDATER: "false" },
+      fetcher: inertFetcher,
+      postgresClient: fakePg.pool,
+    }),
+    /disabled/,
+  );
+
+  assert.equal(fetchCalls, 0);
+});
+
+test("concurrent observed schedule invocations enforce mutual exclusion and post-restart reader uses persisted PostgreSQL snapshot", async () => {
+  const fakePg = createFakePgPool();
+  let tick = BASE_TIME;
+  const now = () => tick;
+  let fetchCalls = 0;
+
+  const collectorEnv = {
+    VERCEL_ENV: "preview",
+    FLOODSIM_ANA_MODE: "observed",
+    FLOODSIM_ENABLE_ANA_UPDATER: "true",
+    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+    FLOODSIM_ANA_DAILY_QUERY_CAP: "2",
+    FLOODSIM_ANA_IDENTIFIER: "academic-user",
+    FLOODSIM_ANA_PASSWORD: "academic-password",
+  };
+
+  const metadataA = {
+    scheduleId: "sched-001",
+    executionId: "exec-conc-A",
+    name: DEFAULT_ANA_SCHEDULE_NAME,
+    namespace: "default",
+    scheduledAt: new Date(BASE_TIME),
+    source: "static" as const,
+    expression: "*/15 * * * *",
+  };
+  const metadataB = { ...metadataA, executionId: "exec-conc-B" };
+
+  const [resA, resB] = await Promise.all([
+    runAnaScheduledCollection(metadataA, {
+      env: collectorEnv,
+      now,
+      postgresClient: fakePg.pool,
+      collectObserved: async () => {
+        fetchCalls += 1;
+        return normalizeAnaSeries(anaPayload("00", "215"), new Date(BASE_TIME), "-03:00", "observed");
+      },
+    }),
+    runAnaScheduledCollection(metadataB, {
+      env: collectorEnv,
+      now,
+      postgresClient: fakePg.pool,
+      collectObserved: async () => {
+        fetchCalls += 1;
+        return normalizeAnaSeries(anaPayload("00", "215"), new Date(BASE_TIME), "-03:00", "observed");
+      },
+    }),
+  ]);
+
+  assert.deepEqual([resA, resB].sort(), ["saved", "skipped"]);
+  assert.equal(fetchCalls, 1);
+  assert.equal(fakePg.getBudgetCount(), 1);
+
+  // Simulate post-restart reader: no Runtime Cache, no local snapshot file, fresh env with PostgreSQL opt-in
+  const readerRes = await handleHydroObservationsRequest(
+    new URLSearchParams("provider=ana&station=58790002&detail=full"),
+    { FLOODSIM_ANA_MODE: "observed" },
+    now,
+    { postgresClient: fakePg.pool },
+  );
+  assert.equal(readerRes.status, 200);
+  const body = readerRes.body as {
+    classification: string;
+    status: string;
+    crosswalkValidated: boolean;
+    unitOriginal: string;
+    snapshot: { stationId: string; sourceOffset: string; retrievedAt: string; rows: AnaStage[] };
+  };
+  assert.equal(body.classification, "observed");
+  assert.equal(body.status, "fresh");
+  assert.equal(body.crosswalkValidated, false);
+  assert.equal(body.unitOriginal, "cm");
+  assert.equal(body.snapshot.stationId, "58790002");
+  assert.equal(body.snapshot.sourceOffset, "-03:00");
+  assert.equal(body.snapshot.rows[0].stageM, 2.15);
+  assert.ok(body.snapshot.rows[0].measuredAt.endsWith("Z"));
+
+  const localStore = createPostgresAnaSharedStore({ client: fakePg.pool, now });
+  tick = BASE_TIME + 2 * ANA_POLL_MS - 1;
+  assert.equal((await localStore.readLatestSnapshot("observed")).status, "fresh");
+  tick += 1;
+  assert.equal((await localStore.readLatestSnapshot("observed")).status, "stale");
+
+  const readAt = async (ageMs: number, cadenceMs?: number) => {
+    tick = BASE_TIME + ageMs;
+    const response = await handleHydroObservationsRequest(
+      new URLSearchParams("provider=ana&station=58790002"),
+      {
+        FLOODSIM_ANA_MODE: "observed",
+        FLOODSIM_ANA_SCHEDULE_CADENCE_MS: cadenceMs?.toString(),
+      },
+      now,
+      { postgresClient: fakePg.pool },
+    );
+    return { httpStatus: response.status, readingStatus: (response.body as { status: string }).status };
+  };
+  assert.deepEqual(await readAt(ANA_SCHEDULE_CADENCE_MS), { httpStatus: 200, readingStatus: "fresh" });
+  assert.equal((await readAt(ANA_SCHEDULE_STALE_MS - 1)).readingStatus, "fresh");
+  assert.equal((await readAt(ANA_SCHEDULE_STALE_MS)).readingStatus, "stale");
+  const longerCadence = 20 * 60_000;
+  const longerGrace = 40 * 60_000;
+  assert.equal((await readAt(longerGrace - 1, longerCadence)).readingStatus, "fresh");
+  assert.equal((await readAt(longerGrace, longerCadence)).readingStatus, "stale");
+  const hourlyCadence = 60 * 60_000;
+  assert.equal((await readAt(ANA_STALE_MS - 1, hourlyCadence)).readingStatus, "fresh");
+  assert.equal((await readAt(ANA_STALE_MS, hourlyCadence)).readingStatus, "stale");
+  assert.deepEqual(await readAt(ANA_WINDOW_MS, hourlyCadence), { httpStatus: 503, readingStatus: "unavailable" });
+
+  tick = BASE_TIME + ANA_SCHEDULE_CADENCE_MS;
+  assert.equal(await runAnaScheduledCollection(
+    { ...metadataA, executionId: "exec-repeat-measurement" },
+    {
+      env: collectorEnv,
+      now,
+      postgresClient: fakePg.pool,
+      collectObserved: async () => normalizeAnaSeries(anaPayload("00", "215"), new Date(tick), "-03:00", "observed"),
+    },
+  ), "saved");
+  const recentConsultationCadence = ANA_WINDOW_MS;
+  assert.equal((await readAt(ANA_WINDOW_MS - 1, recentConsultationCadence)).readingStatus, "stale");
+  assert.deepEqual(await readAt(ANA_WINDOW_MS, recentConsultationCadence), {
+    httpStatus: 503,
+    readingStatus: "unavailable",
+  });
+
+  // Unavailable PostgreSQL fails closed (503) without falling back to synthetic
+  const brokenRes = await handleHydroObservationsRequest(
+    new URLSearchParams("provider=ana&station=58790002"),
+    { FLOODSIM_ANA_MODE: "observed", FLOODSIM_ANA_SHARED_POSTGRES_URL: "postgresql://u:p@127.0.0.1:59999/db?sslmode=require" },
+    now,
+  );
+  assert.equal(brokenRes.status, 503);
+  assert.equal((brokenRes.body as { classification: string; status: string }).classification, "observed");
+  assert.equal((brokenRes.body as { status: string }).status, "unavailable");
 });

@@ -15,10 +15,12 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@types/pg": "^8.23.1",
     "@vercel/functions": "^3.12.2",
     "@vercel/schedules": "^0.0.3",
     "maplibre-gl": "6.7.0",
     "next": "16.3.4",
+    "pg": "^8.23.1",
     "polygon-clipping": "^0.15.7",
     "react": "19.2.8",
     "react-dom": "19.2.8"

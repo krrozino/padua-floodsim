@@ -19,6 +19,7 @@ import {
   isTimezoneConfirmed,
   type ObservationState,
 } from "./temporalContract.ts";
+import { createSqliteAnaSharedStore, resolveAnaSharedStorePath } from "./anaSharedStore.ts";
 
 export const ANA_LOCAL_CADENCE_MS = ANA_SCHEDULE_CADENCE_MS;
 
@@ -83,6 +84,14 @@ async function loadSnapshot(path: string): Promise<AnaSnapshot | null> {
   } catch {
     return null;
   }
+}
+
+function hasEligibleStage(snapshot: AnaSnapshot, timestamp: number): boolean {
+  const consultationAge = timestamp - Date.parse(snapshot.retrievedAt);
+  if (consultationAge < 0 || consultationAge >= ANA_WINDOW_MS) return false;
+  return snapshot.rows.some(
+    (row) => row.stageM !== null && timestamp - Date.parse(row.measuredAt) < ANA_WINDOW_MS,
+  );
 }
 
 export function computeAnaStaleConsultationMs(
@@ -202,7 +211,7 @@ export function validateAnaSnapshotUpdate(
   if (
     !isAnaSnapshot(snapshot) ||
     snapshot.classification !== classification ||
-    snapshot.rows.length === 0 ||
+    (previous !== null && snapshot.rows.length === 0) ||
     Date.parse(snapshot.retrievedAt) > nowMs
   ) {
     throw new Error("ANA snapshot rejected");
@@ -219,15 +228,31 @@ export function validateAnaSnapshotUpdate(
 export async function readAnaSnapshot(
   location = anaSnapshotLocation(),
   now: () => number = Date.now,
-  options?: { staleConsultationMs?: number },
+  options?: { staleConsultationMs?: number; env?: Readonly<Record<string, string | undefined>> } | Readonly<Record<string, string | undefined>>,
 ): Promise<AnaReading> {
   const { classification, path } = location;
+  const isOptionsObj = options && ("staleConsultationMs" in options || "env" in options);
+  const staleConsultationMs = isOptionsObj ? (options as { staleConsultationMs?: number }).staleConsultationMs : undefined;
+  const env = isOptionsObj
+    ? ((options as { env?: Readonly<Record<string, string | undefined>> }).env ?? process.env)
+    : ((options as Readonly<Record<string, string | undefined>> | undefined) ?? process.env);
+  const sharedStorePath = !path ? resolveAnaSharedStorePath(env) : null;
+  if (sharedStorePath && (env.FLOODSIM_ANA_MODE === "synthetic" || env.FLOODSIM_ANA_MODE === "observed")) {
+    const store = createSqliteAnaSharedStore({ path: sharedStorePath, now });
+    try {
+      return await store.readLatestSnapshot(classification, now);
+    } catch {
+      return { classification, status: "unavailable", snapshot: null };
+    } finally {
+      store.close?.();
+    }
+  }
   const snapshot = path ? await loadSnapshot(path) : null;
   return evaluateAnaSnapshotReading(
     snapshot,
     classification,
     now,
-    options?.staleConsultationMs,
+    staleConsultationMs,
   );
 }
 
@@ -320,7 +345,11 @@ export function createAnaUpdater(options: {
       }
       lastAttempt = now();
       const snapshot = await options.collect();
-      validateAnaSnapshotUpdate(previous, snapshot, options.classification, now());
+      const current = now();
+      if (!hasEligibleStage(snapshot, current) && previous && hasEligibleStage(previous, current)) {
+        return "skipped";
+      }
+      validateAnaSnapshotUpdate(previous, snapshot, options.classification, current);
       const temporary = `${options.path}.${randomUUID()}.tmp`;
       try {
         await writeFile(temporary, JSON.stringify(snapshot), {

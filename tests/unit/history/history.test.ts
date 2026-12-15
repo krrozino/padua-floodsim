@@ -30,6 +30,7 @@ import {
   seekHydrographReplay,
   sliceHydrographInterval,
   stepHydrographReplay,
+  summarizeRetrospectiveThresholds,
 } from "../../../lib/history/hydrograph.ts";
 import {
   buildHistoricalTimestamp,
@@ -646,6 +647,85 @@ describe("R02-E Vertical continuity & historical map association rules (Section 
 });
 
 describe("R02-E Hydrograph and replay engine (Section 6)", () => {
+  it("sums sampled time only for usable pairs on the same side of a registered threshold", () => {
+    const base = Date.parse("2026-01-01T00:00:00Z");
+    const at = (minutes: number) => base + minutes * 60_000;
+    const points = [
+      { minutes: 0, stageCm: 250 },
+      { minutes: 15, stageCm: 260 },
+      { minutes: 30, stageCm: 240 },
+      { minutes: 45, stageCm: 230 },
+      { minutes: 60, stageCm: null },
+      { minutes: 75, stageCm: 260 },
+      { minutes: 90, stageCm: 270 },
+      { minutes: 90, stageCm: 271 },
+      { minutes: 105, stageCm: 280, qualityFlag: "suspect" },
+      { minutes: 120, stageCm: 260, qualityFlag: "adjusted" },
+      { minutes: 136, stageCm: 261 },
+      { minutes: 180, stageCm: 290 },
+    ] as const;
+    const prepared = prepareHistoricalHydrograph({
+      stationId: "RHN-58790002",
+      seriesAvailability: "available_authorized",
+      rawPoints: points.map(({ minutes, ...sample }) => ({
+        ...sample,
+        timestampUtc: new Date(at(minutes)).toISOString(),
+      })),
+    });
+    assert.equal(prepared.status, "ready");
+    assert.equal(prepared.unresolvedConflictCount, 1);
+    assert.deepEqual(
+      summarizeRetrospectiveThresholds(prepared).map(({ reference, aboveMs, coveredMs }) => [
+        reference.stageCm, aboveMs, coveredMs,
+      ]),
+      [[240, at(31) - base, at(46) - base], [275, 0, at(61) - base], [310, 0, at(61) - base]],
+    );
+
+    for (const { start, end, aboveMs, coveredMs } of [
+      { start: 15, end: 30, aboveMs: null, coveredMs: 0 }, // Crossing time unknown
+      { start: 30, end: 45, aboveMs: 0, coveredMs: 15 * 60_000 }, // Equality is not above
+      { start: 136, end: 180, aboveMs: null, coveredMs: 0 }, // Separate segments
+    ]) {
+      const selected = sliceHydrographInterval(prepared, at(start), at(end));
+      assert.equal(selected.status, "ready");
+      const [summary] = summarizeRetrospectiveThresholds(selected);
+      assert.equal(summary.aboveMs, aboveMs);
+      assert.equal(summary.coveredMs, coveredMs);
+      assert.match(summary.reference.source, /doc\/25035/);
+    }
+  });
+
+  it("only presents thresholds with recorded provenance for the selected station", () => {
+    const rawPoints = [
+      { timestampUtc: "2026-01-01T00:00:00Z", stageCm: 420 },
+      { timestampUtc: "2026-01-01T00:15:00Z", stageCm: 430 },
+    ];
+    const inea = prepareHistoricalHydrograph({
+      stationId: "INEA-213042120",
+      seriesAvailability: "available_authorized",
+      rawPoints,
+    });
+    assert.equal(inea.status, "ready");
+    assert.deepEqual(
+      summarizeRetrospectiveThresholds(inea).map(({ reference, aboveMs }) => [reference.stageCm, aboveMs]),
+      [[400, 15 * 60_000], [500, 0]],
+    );
+    assert.deepEqual(summarizeRetrospectiveThresholds({
+      ...inea,
+      retrospectiveThresholds: [
+        { ...inea.retrospectiveThresholds[0], source: " " },
+        { ...inea.retrospectiveThresholds[1], referenceDate: "" },
+      ],
+    }), []);
+    const brauna = prepareHistoricalHydrograph({
+      stationId: "RHN-58788600",
+      seriesAvailability: "available_authorized",
+      rawPoints,
+    });
+    assert.equal(brauna.status, "ready");
+    assert.deepEqual(summarizeRetrospectiveThresholds(brauna), []);
+  });
+
   it("rejects ambiguous and impossible series timestamps", () => {
     for (const timestampUtc of ["2020-02-30T00:00:00Z", "2020-02-29T00:00:00"]) {
       const result = prepareHistoricalHydrograph({
