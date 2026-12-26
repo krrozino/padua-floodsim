@@ -8,13 +8,14 @@ Plataforma acadêmica e reprodutível de **consulta hidrológica, pesquisa de pr
 
 ---
 
-## Estado atual do projeto — 28/11/2026
+## Estado do projeto — 07/12/2026
 
 | Frente | Estado | Referência |
 |---|---|---|
-| Código integrado | O Histórico e o mapa em foco chegaram à `main` pela #60. A #61 atualizou o plano editorial. A base da correção científica da #52 é `b207961`. | [Checkpoint #53](https://github.com/krrozino/padua-floodsim/issues/53#issuecomment-7242441848) |
+| Código integrado | O Histórico e o mapa em foco chegaram à `main` pela #60. A #62 corrigiu a procedência e a continuidade amostral do Histórico. A #63 refinou os controles e a acessibilidade do mapa em foco. | [PR #62](https://github.com/krrozino/padua-floodsim/pull/62) · [PR #63](https://github.com/krrozino/padua-floodsim/pull/63) |
 | Release acadêmica | `v0.2.0-academic` publicada no GitHub em `7e2c4e6`. A `v0.3.0-academic` é proposta e inclui a revisão científica do Histórico. | [Release v0.2.0-academic](https://github.com/krrozino/padua-floodsim/releases/tag/v0.2.0-academic) · [Changelog](CHANGELOG.md) |
-| Produção | O checkpoint registra a Vercel em `68a97c8`, anterior ao Histórico e ao mapa em foco. O deploy automático permanece desativado. | [Checkpoint #53](https://github.com/krrozino/padua-floodsim/issues/53#issuecomment-7242441848) |
+| Produção | O último deploy registrado na Vercel usa `68a97c8`, anterior ao Histórico e ao mapa em foco. O deploy automático permanece desativado. | [Checkpoint #53](https://github.com/krrozino/padua-floodsim/issues/53#issuecomment-7257817750) |
+| TEST acadêmico | A branch `test-academic` está em `b207961`. O pacote hospedado e homologado no TEST protegido é `97d7f6f`, com demonstração sintética. | [Histórico #52](https://github.com/krrozino/padua-floodsim/issues/52) |
 
 ---
 
