@@ -10,6 +10,17 @@ const SPACE_DATE_TIME_REGEX =
   /^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})(?::(\d{2}))?(\s+GMT)?$/;
 const DATE_ONLY_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
 
+const saoPauloDisplay = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "shortOffset",
+  hourCycle: "h23",
+});
+
+/** Input is an already reconciled instant. Never use civil display time as an ingest rule. */
+export function displayHistoricalInstant(epochMs: number, utc = false): string {
+  return utc ? new Date(epochMs).toISOString().replace(".000Z", "Z") : saoPauloDisplay.format(epochMs);
+}
+
 function formatBrtDateTimeParts(
   year: number,
   month: number,

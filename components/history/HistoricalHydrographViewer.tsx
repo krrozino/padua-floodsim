@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
   exportHydrographSeries,
   type ExportFormat,
@@ -12,11 +12,13 @@ import {
   seekHydrographReplay,
   sliceHydrographInterval,
   stepHydrographReplay,
+  summarizeHydrograph,
   summarizeRetrospectiveThresholds,
   type PreparedHydrographResult,
   type ReplaySpeedMultiplier,
 } from "@/lib/history/hydrographCore";
 import { downloadExportFile } from "@/lib/history/publicHistoryDownload";
+import { displayHistoricalInstant } from "@/lib/history/normalize";
 
 type ReadyHydrograph = Extract<PreparedHydrographResult, { status: "ready" }>;
 
@@ -26,16 +28,7 @@ function formatStageAxis(stageCm: number, unit: "cm" | "m"): string {
   if (unit === "m") {
     return `${(stageCm / 100).toFixed(2).replace(".", ",")} m`;
   }
-  return `${Math.round(stageCm)} cm`;
-}
-
-function formatUtcMinus3(epochMs: number): string {
-  const brt = new Date(epochMs - 3 * 60 * 60 * 1000);
-  const dd = String(brt.getUTCDate()).padStart(2, "0");
-  const mm = String(brt.getUTCMonth() + 1).padStart(2, "0");
-  const hh = String(brt.getUTCHours()).padStart(2, "0");
-  const min = String(brt.getUTCMinutes()).padStart(2, "0");
-  return `${dd}/${mm} ${hh}:${min} (UTC−3)`;
+  return `${sampleMinutes.format(stageCm)} cm`;
 }
 
 export function HistoricalHydrographViewer({
@@ -50,11 +43,16 @@ export function HistoricalHydrographViewer({
     Math.max(1, hydrograph.points.length - 1),
   );
   const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const [showUtc, setShowUtc] = useState(false);
+  const [variable, setVariable] = useState<"stage" | "rain" | "discharge">("stage");
+  const controlId = useId();
+  const formatTime = (ms: number) => displayHistoricalInstant(ms, showUtc);
 
   useEffect(() => {
     setRangeStartIdx(0);
     setRangeEndIdx(Math.max(1, hydrograph.points.length - 1));
     setExportMessage(null);
+    setVariable("stage");
   }, [hydrograph]);
 
   const activeHydrograph: ReadyHydrograph = useMemo(() => {
@@ -76,6 +74,14 @@ export function HistoricalHydrographViewer({
     () => summarizeRetrospectiveThresholds(activeHydrograph),
     [activeHydrograph],
   );
+  const metrics = useMemo(() => summarizeHydrograph(activeHydrograph), [activeHydrograph]);
+  const hasRain = hydrograph.points.some((pt) => pt.rainMm != null);
+  const hasDischarge = hydrograph.points.some((pt) => pt.dischargeM3s != null);
+  const auxiliary = variable !== "stage";
+  const variableName = variable === "discharge" ? "Vazão" : "Chuva";
+  const auxiliaryUnit = variable === "discharge" ? "m³/s" : "mm";
+  const auxiliaryKey = variable === "discharge" ? "dischargeM3s" : "rainMm";
+  const auxiliaryPoints = activeHydrograph.points.filter((pt) => pt[auxiliaryKey] != null);
 
   const [replay, setReplay] = useState(() =>
     createInitialReplayState(activeHydrograph),
@@ -138,11 +144,11 @@ export function HistoricalHydrographViewer({
   const thresholdValues = thresholdSummaries.map(
     ({ reference }) => reference.stageCm,
   );
-  const minY = Math.min(
+  const minY = auxiliary ? 0 : Math.min(
     activeHydrograph.minPoint.stageCm,
     ...thresholdValues,
   ) * 0.94;
-  const maxY = Math.max(
+  const maxY = auxiliary ? Math.max(1, ...auxiliaryPoints.map((pt) => pt[auxiliaryKey]!)) * 1.05 : Math.max(
     activeHydrograph.maxPoint.stageCm,
     ...thresholdValues,
   ) * 1.05;
@@ -160,6 +166,12 @@ export function HistoricalHydrographViewer({
   const cursorX = toX(replay.cursorEpochMs);
 
   const isSyntheticReplay = resolvedProvenance.classification === "synthetic";
+  if ((!exportProvenance && !activeHydrograph.synthetic) ||
+    resolvedProvenance.stationId !== activeHydrograph.stationId ||
+    (activeHydrograph.synthetic && !isSyntheticReplay)) {
+    return <p role="status">Procedência da série incompatível. Replay indisponível.</p>;
+  }
+  const canExport = resolvedProvenance.authorizationStatus === (isSyntheticReplay ? "synthetic" : "authorized");
 
   return (
     <div
@@ -175,35 +187,42 @@ export function HistoricalHydrographViewer({
         <span className="hydrograph-origin-pill">
           {isSyntheticReplay
             ? "Replay sintético · dados fictícios"
-            : "Série histórica local autorizada"}
+            : "Série processada · acervo local restrito"}
         </span>
         <span>
           {isSyntheticReplay
             ? "Esta reprodução utiliza uma série sintética de validação e não representa medição real."
-            : `Série processada do acervo local (${resolvedProvenance.stationId}) · crosswalkValidated: false.`}
+            : `${resolvedProvenance.source} · crosswalkValidated: false.`}
         </span>
+        <strong>{resolvedProvenance.stationName} · {resolvedProvenance.stationId}</strong>
+        <span>Régua própria · Cadência nominal de {hydrograph.nominalCadenceMinutes} min · Sem ligação ao mapa.</span>
       </div>
 
-      <div className="hydrograph-summary-row">
+      <div className="hydrograph-summary-row" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 135px), 1fr))" }}>
         <div>
-          <span>Pico no recorte</span>
-          <strong>
-            {formatStageAxis(
-              activeHydrograph.maxPoint.stageCm,
-              activeHydrograph.nativeStageUnit,
-            )}
-          </strong>
-          <small>{formatUtcMinus3(activeHydrograph.maxPoint.epochMs)}</small>
+          <span>Pico de nível no recorte</span>
+          <strong>{metrics.peak ? formatStageAxis(metrics.peak.stageCm, activeHydrograph.nativeStageUnit) : "Indisponível"}</strong>
+          {metrics.peak && <small>{formatTime(metrics.peak.epochMs)}</small>}
         </div>
         <div>
-          <span>Mínimo no recorte</span>
-          <strong>
-            {formatStageAxis(
-              activeHydrograph.minPoint.stageCm,
-              activeHydrograph.nativeStageUnit,
-            )}
-          </strong>
-          <small>{formatUtcMinus3(activeHydrograph.minPoint.epochMs)}</small>
+          <span>Nível mínimo no recorte</span>
+          <strong>{metrics.minimum ? formatStageAxis(metrics.minimum.stageCm, activeHydrograph.nativeStageUnit) : "Indisponível"}</strong>
+          {metrics.minimum && <small>{formatTime(metrics.minimum.epochMs)}</small>}
+        </div>
+        <div>
+          <span>Cobertura entre amostras</span>
+          <strong>{sampleMinutes.format(metrics.coverageFraction * 100)}%</strong>
+          <small>{metrics.usableCount} leituras utilizáveis de {activeHydrograph.points.length} numéricas</small>
+        </div>
+        <div>
+          <span>Tempo até o pico</span>
+          <strong>{metrics.timeToPeakMs === null ? "Indisponível" : `${sampleMinutes.format(metrics.timeToPeakMs / 60_000)} min`}</strong>
+          <small>Desde a primeira amostra do recorte</small>
+        </div>
+        <div>
+          <span>Maior alta / maior queda</span>
+          <strong>{[metrics.riseCmH, metrics.fallCmH].map((rate) => rate === null ? "—" : sampleMinutes.format(rate)).join(" / ")}</strong>
+          <small>cm/h entre pares consecutivos</small>
         </div>
         <div>
           <span>Lacunas preservadas</span>
@@ -229,12 +248,38 @@ export function HistoricalHydrographViewer({
           )}
       </div>
 
+      <div className="hydrograph-interval-controls">
+        <label>Relógio do replay{" "}
+          <select value={showUtc ? "utc" : "civil"} onChange={(e) => setShowUtc(e.target.value === "utc")}>
+            <option value="civil">America/Sao_Paulo</option>
+            <option value="utc">UTC</option>
+          </select>
+        </label>
+        {(hasRain || hasDischarge) && <label>Variável{" "}
+          <select value={variable} onChange={(e) => setVariable(e.target.value as typeof variable)}>
+            <option value="stage">Nível</option>
+            {hasRain && <option value="rain">Chuva por leitura</option>}
+            {hasDischarge && <option value="discharge">Vazão publicada</option>}
+          </select>
+        </label>}
+      </div>
+      <p className="history-section-caption">
+        {auxiliary ? `${variableName} (${auxiliaryUnit}) nos horários com cota, sem inferir acumulados ou vazões.`
+          : `Nível (${activeHydrograph.nativeStageUnit}) · Vermelho indica o pico utilizável.`}
+        {" "}{formatTime(activeHydrograph.startEpochMs)} a {formatTime(activeHydrograph.endEpochMs)}.
+        {" "}Faixas âmbar marcam lacunas. Os indicadores excluem amostras suspeitas e medem apenas o recorte exibido.
+      </p>
+      {auxiliary && auxiliaryPoints.length === 0 && <p role="status">Sem leitura desta variável no recorte.</p>}
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="hydrograph-svg"
         role="img"
-        aria-label={`Hidrograma verificado de ${activeHydrograph.stationName}`}
+        aria-label={`${auxiliary ? variableName : "Hidrograma"} de ${activeHydrograph.stationName}`}
       >
+        <text x={4} y={padTop} fontSize={12}>{sampleMinutes.format(maxY)}</text>
+        <text x={4} y={padTop + plotH} fontSize={12}>{sampleMinutes.format(minY)}</text>
+        <text x={padLeft} y={height - 10} fontSize={13}>{formatTime(activeHydrograph.startEpochMs)}</text>
+        <text x={width - padRight} textAnchor="end" y={height - 10} fontSize={13}>{formatTime(activeHydrograph.endEpochMs)}</text>
         {/* Preserved telemetry gaps */}
         {activeHydrograph.gaps.map((gap) => {
           const x1 = toX(Date.parse(gap.startUtc));
@@ -273,7 +318,7 @@ export function HistoricalHydrographViewer({
                 />
                 <circle cx={cx} cy={padTop + 8} r={4} fill="#dc2626">
                   <title>
-                    {`Conflito em ${formatUtcMinus3(conflict.epochMs)} (${conflict.candidates.length} registros divergentes)`}
+                    {`Conflito em ${formatTime(conflict.epochMs)} (${conflict.candidates.length} registros divergentes)`}
                   </title>
                 </circle>
               </g>
@@ -281,7 +326,7 @@ export function HistoricalHydrographViewer({
           })}
 
         {/* Analytical reference lines for this station */}
-        {thresholdSummaries.map(({ reference: th }) => {
+        {!auxiliary && thresholdSummaries.map(({ reference: th }) => {
           const y = toY(th.stageCm);
           return (
             <g key={th.id}>
@@ -302,7 +347,11 @@ export function HistoricalHydrographViewer({
         })}
 
         {/* Discontinuous polyline segments (never bridging gaps) */}
-        {activeHydrograph.segments.map((seg) => {
+        {auxiliary ? auxiliaryPoints.map((pt) => (
+          <circle key={pt.epochMs} cx={toX(pt.epochMs)} cy={toY(pt[auxiliaryKey]!)} r={3} fill="#1764d2">
+            <title>{formatTime(pt.epochMs)} · {sampleMinutes.format(pt[auxiliaryKey]!)} {auxiliaryUnit}</title>
+          </circle>
+        )) : activeHydrograph.segments.map((seg) => {
           if (seg.points.length === 1) {
             const pt = seg.points[0];
             return (
@@ -330,12 +379,12 @@ export function HistoricalHydrographViewer({
         })}
 
         {/* Peak marker */}
-        <circle
-          cx={toX(activeHydrograph.maxPoint.epochMs)}
-          cy={toY(activeHydrograph.maxPoint.stageCm)}
+        {!auxiliary && metrics.peak && <circle
+          cx={toX(metrics.peak.epochMs)}
+          cy={toY(metrics.peak.stageCm)}
           r={4.5}
           fill="#b91c1c"
-        />
+        />}
 
         {/* Replay temporal cursor */}
         <line
@@ -373,7 +422,7 @@ export function HistoricalHydrographViewer({
         <div className="history-obs-note">
           <strong>Limiares analíticos retrospectivos da estação</strong>
           <ul>
-            {thresholdSummaries.map(({ reference, aboveMs, coveredMs }) => (
+            {thresholdSummaries.map(({ reference, aboveMs, coveredMs, firstCrossing, lastCrossing, startsAbove, endsAbove }) => (
               <li key={reference.id}>
                 {reference.label} · {reference.nativeDisplayLabel}
                 {" "}({reference.referenceDate}, {reference.source})
@@ -382,6 +431,10 @@ export function HistoricalHydrographViewer({
                   ? "Cobertura insuficiente no recorte."
                   : `Duração amostral acima: ${sampleMinutes.format(aboveMs / 60_000)} min. ` +
                     `Cobertura: ${sampleMinutes.format(coveredMs / 60_000)} de ${sampleMinutes.format(spanX / 60_000)} min do recorte.`}
+                {firstCrossing && <p>Primeira mudança de lado entre {formatTime(Date.parse(firstCrossing.fromUtc))} e {formatTime(Date.parse(firstCrossing.toUtc))}.</p>}
+                {lastCrossing && firstCrossing?.toUtc !== lastCrossing.toUtc && <p>Última mudança de lado entre {formatTime(Date.parse(lastCrossing.fromUtc))} e {formatTime(Date.parse(lastCrossing.toUtc))}.</p>}
+                {startsAbove && <p>Já acima no início. O início da excedência é desconhecido.</p>}
+                {endsAbove && <p>Ainda acima no fim. O término da excedência é desconhecido.</p>}
               </li>
             ))}
           </ul>
@@ -391,7 +444,7 @@ export function HistoricalHydrographViewer({
             leituras suspeitas e cruzamentos sem horário confirmado ficam de fora.
             A duração descreve o recorte amostral, sem comprovar permanência contínua.
           </p>
-          <p>Boletins com vigência desconhecida aparecem no detalhe do evento.</p>
+          <p>Referências documentais sem vigência operacional confirmada. A amostra não comprova inundação física.</p>
         </div>
       )}
 
@@ -403,7 +456,7 @@ export function HistoricalHydrographViewer({
             onClick={() =>
               setReplay((prev) =>
                 prev.atEnd
-                  ? { ...createInitialReplayState(activeHydrograph), isPlaying: true }
+                  ? { ...createInitialReplayState(activeHydrograph), speed: prev.speed, isPlaying: true }
                   : { ...prev, isPlaying: !prev.isPlaying },
               )
             }
@@ -434,6 +487,7 @@ export function HistoricalHydrographViewer({
           max={activeHydrograph.endEpochMs}
           step={activeHydrograph.nominalCadenceMinutes * 60 * 1000}
           value={replay.cursorEpochMs}
+          aria-valuetext={formatTime(replay.cursorEpochMs)}
           onChange={(e) =>
             setReplay((prev) =>
               seekHydrographReplay(
@@ -447,19 +501,22 @@ export function HistoricalHydrographViewer({
 
         <p className="hydrograph-cursor-readout" role="status" aria-live="polite">
           {replay.activeConflict
-            ? `Instante ${formatUtcMinus3(replay.activeConflict.epochMs)}: CONFLITO NÃO RESOLVIDO (${replay.activeConflict.candidates.length} registros divergentes, sem interpolação).`
+            ? `Instante ${formatTime(replay.activeConflict.epochMs)}: CONFLITO NÃO RESOLVIDO (${replay.activeConflict.candidates.length} registros divergentes, sem interpolação).`
             : replay.isInsideGap || !replay.activePoint
-              ? `Instante ${formatUtcMinus3(replay.cursorEpochMs)}: LACUNA TELEMÉTRICA (nenhuma medição interpolada).`
-              : `Instante ${formatUtcMinus3(replay.activePoint.epochMs)}: nível ${formatStageAxis(replay.activePoint.stageCm, activeHydrograph.nativeStageUnit)}.`}
+              ? `Instante ${formatTime(replay.cursorEpochMs)}: LACUNA TELEMÉTRICA (nenhuma medição interpolada).`
+              : `${formatTime(replay.activePoint.epochMs)} · ${auxiliary
+                  ? replay.activePoint[auxiliaryKey] == null ? `${variableName} indisponível` : `${variableName} ${sampleMinutes.format(replay.activePoint[auxiliaryKey])} ${auxiliaryUnit}`
+                  : `Nível ${formatStageAxis(replay.activePoint.stageCm, activeHydrograph.nativeStageUnit)}`} · ${replay.activePoint.qualityFlag}`}
         </p>
 
-        {hydrograph.points.length > 3 && (
+        {hydrograph.points.length > 2 && (
           <div className="hydrograph-interval-controls">
-            <label htmlFor={`hydro-start-${hydrograph.stationId}`}>
+            <label htmlFor={`hydro-start-${controlId}`}>
               Início do intervalo:
             </label>
             <select
-              id={`hydro-start-${hydrograph.stationId}`}
+              id={`hydro-start-${controlId}`}
+              style={{ maxWidth: "100%" }}
               value={rangeStartIdx}
               onChange={(e) => {
                 const next = Number(e.target.value);
@@ -468,16 +525,17 @@ export function HistoricalHydrographViewer({
             >
               {hydrograph.points.slice(0, -1).map((pt) => (
                 <option key={pt.index} value={pt.index}>
-                  {formatUtcMinus3(pt.epochMs)}
+                  {formatTime(pt.epochMs)}
                 </option>
               ))}
             </select>
 
-            <label htmlFor={`hydro-end-${hydrograph.stationId}`}>
+            <label htmlFor={`hydro-end-${controlId}`}>
               Fim do intervalo:
             </label>
             <select
-              id={`hydro-end-${hydrograph.stationId}`}
+              id={`hydro-end-${controlId}`}
+              style={{ maxWidth: "100%" }}
               value={rangeEndIdx}
               onChange={(e) => {
                 const next = Number(e.target.value);
@@ -486,13 +544,19 @@ export function HistoricalHydrographViewer({
             >
               {hydrograph.points.slice(1).map((pt) => (
                 <option key={pt.index} value={pt.index}>
-                  {formatUtcMinus3(pt.epochMs)}
+                  {formatTime(pt.epochMs)}
                 </option>
               ))}
             </select>
+            <button type="button" className="stage-chip"
+              disabled={rangeStartIdx === 0 && rangeEndIdx === hydrograph.points.length - 1}
+              onClick={() => { setRangeStartIdx(0); setRangeEndIdx(hydrograph.points.length - 1); }}>
+              Restaurar intervalo
+            </button>
           </div>
         )}
 
+        {canExport ? <>
         <p className="hydrograph-export-hint">
           Exportações autorizadas do recorte ativo ({isSyntheticReplay ? "série sintética" : "série local"}):
           Markdown (resumo legível), CSV (tabela com cabeçalho de procedência),
@@ -529,6 +593,7 @@ export function HistoricalHydrographViewer({
           </button>
         </div>
         {exportMessage && <p role="alert">{exportMessage}</p>}
+        </> : <p className="hydrograph-export-hint">Exportação bloqueada. A consulta desta série é restrita.</p>}
       </div>
     </div>
   );

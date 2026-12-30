@@ -321,7 +321,7 @@ export function summarizePrivateIneaDay(rows: readonly PrivateIneaRow[]): Privat
     const effective = row.corrected ?? row.raw;
     if (effective === null) {
       missingLevelRows += 1;
-    } else {
+    } else if (!row.conflict && row.verificationState === "verified" && Number.isFinite(effective) && effective >= 0) {
       minStageCm = minStageCm === null ? effective : Math.min(minStageCm, effective);
       maxStageCm = maxStageCm === null ? effective : Math.max(maxStageCm, effective);
     }

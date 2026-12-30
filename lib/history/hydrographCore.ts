@@ -8,6 +8,8 @@ export type RawHydrographPoint = {
   readonly timestampUtc: string;
   readonly stageCm: number | null;
   readonly rainMm?: number | null;
+  readonly dischargeM3s?: number | null;
+  readonly unresolved?: boolean;
   readonly qualityFlag?: "valid" | "adjusted" | "suspect" | "missing";
 };
 
@@ -18,12 +20,14 @@ export type ValidatedHydrographPoint = {
   readonly followsMissingSample: boolean;
   readonly stageCm: number;
   readonly rainMm: number | null;
+  readonly dischargeM3s?: number | null;
   readonly qualityFlag: "valid" | "adjusted" | "suspect";
 };
 
 export type TimestampConflictCandidate = {
   readonly stageCm: number | null;
   readonly rainMm: number | null;
+  readonly dischargeM3s?: number | null;
   readonly qualityFlag: "valid" | "adjusted" | "suspect" | "missing";
 };
 
@@ -48,6 +52,7 @@ export type HydrographContiguousSegment = {
 export type PreparedHydrographResult =
   | {
       readonly status: "ready";
+      readonly synthetic?: true;
       readonly stationId: HistoricalStationId;
       readonly stationName: string;
       readonly nativeStageUnit: "cm" | "m";
@@ -62,6 +67,7 @@ export type PreparedHydrographResult =
       readonly maxPoint: ValidatedHydrographPoint;
       readonly totalRainMm: number | null;
       readonly hasCompatibleRainfall: boolean;
+      readonly rainfallIncrementMinutes?: number;
       readonly retrospectiveThresholds: readonly RetrospectiveStationThreshold[];
       readonly startEpochMs: number;
       readonly endEpochMs: number;
@@ -124,6 +130,7 @@ function compareConflictCandidates(
   return (
     compareNullableNumbers(a.stageCm, b.stageCm) ||
     compareNullableNumbers(a.rainMm, b.rainMm) ||
+    compareNullableNumbers(a.dischargeM3s ?? null, b.dischargeM3s ?? null) ||
     a.qualityFlag.localeCompare(b.qualityFlag)
   );
 }
@@ -148,15 +155,19 @@ function parseValidPointsAndConflicts(
   readonly conflicts: readonly TimestampConflict[];
 } | null {
   const groupedByEpoch = new Map<number, TimestampConflictCandidate[]>();
+  const flagged = new Set<number>();
 
   for (const item of rawPoints) {
     const ms = parseHistoricalUtcIso(item.timestampUtc);
     if (ms === null) return null;
 
     const omittable = isOmittableStagePoint(item);
+    if (item.unresolved) flagged.add(ms);
     const candidate: TimestampConflictCandidate = {
       stageCm: omittable ? null : Math.round((item.stageCm as number) * 100) / 100,
       rainMm: sanitizeRainValue(item.rainMm),
+      ...(typeof item.dischargeM3s === "number" && Number.isFinite(item.dischargeM3s) &&
+        item.dischargeM3s >= 0 ? { dischargeM3s: item.dischargeM3s } : {}),
       qualityFlag: omittable
         ? "missing"
         : item.qualityFlag === "adjusted" || item.qualityFlag === "suspect"
@@ -184,11 +195,12 @@ function parseValidPointsAndConflicts(
       (c) =>
         c.stageCm === first.stageCm &&
         c.rainMm === first.rainMm &&
+        c.dischargeM3s === first.dischargeM3s &&
         c.qualityFlag === first.qualityFlag,
     );
     const timestampUtc = new Date(ms).toISOString().replace(".000Z", "Z");
 
-    if (!allAgree) {
+    if (!allAgree || flagged.has(ms)) {
       conflicts.push({
         epochMs: ms,
         timestampUtc,
@@ -208,6 +220,7 @@ function parseValidPointsAndConflicts(
       epochMs: ms,
       stageCm: first.stageCm,
       rainMm: first.rainMm,
+      dischargeM3s: first.dischargeM3s ?? null,
       qualityFlag: first.qualityFlag,
     });
   }
@@ -268,6 +281,7 @@ function buildSegmentsAndGaps(
 
 function summarizeExtremesAndRainfall(
   validPoints: readonly ValidatedHydrographPoint[],
+  rainfallIncrementMinutes?: number,
 ): {
   readonly minPoint: ValidatedHydrographPoint;
   readonly maxPoint: ValidatedHydrographPoint;
@@ -288,11 +302,19 @@ function summarizeExtremesAndRainfall(
     }
   }
 
+  // A millimetre reading can be an instantaneous value or a cumulative
+  // register. Only sum an explicitly documented sequence of increments.
+  const complete = !!rainfallIncrementMinutes && rainfallIncrementMinutes > 0 &&
+    rainCount === validPoints.length && validPoints.every((pt, index) =>
+      pt.qualityFlag !== "suspect" && (index === 0 || (
+        !pt.followsMissingSample &&
+        pt.epochMs - validPoints[index - 1].epochMs === rainfallIncrementMinutes * 60_000
+      )));
   return {
     minPoint,
     maxPoint,
-    totalRainMm: rainCount > 0 ? Math.round(rainSum * 100) / 100 : null,
-    hasCompatibleRainfall: rainCount > 0,
+    totalRainMm: complete ? Math.round(rainSum * 100) / 100 : null,
+    hasCompatibleRainfall: complete,
   };
 }
 
@@ -314,24 +336,25 @@ function buildInsufficientPointsResult(
 export function prepareSyntheticAnaHydrograph(
   rawPoints: readonly RawHydrographPoint[],
 ): PreparedHydrographResult {
-  return prepareHydrograph(rawPoints, {
+  const result = prepareHydrograph(rawPoints, {
     stationId: "RHN-58790002",
     stationName: "Pádua II (série sintética)",
     nativeStageUnit: "cm",
     nominalCadenceMinutes: 15,
     retrospectiveThresholds: [],
   });
+  return result.status === "ready" ? { ...result, synthetic: true } : result;
 }
 
 export function prepareHydrograph(
   rawPoints: readonly RawHydrographPoint[],
   station: Pick<
     Extract<PreparedHydrographResult, { status: "ready" }>,
-    "stationId" | "stationName" | "nativeStageUnit" | "nominalCadenceMinutes" | "retrospectiveThresholds"
+    "stationId" | "stationName" | "nativeStageUnit" | "nominalCadenceMinutes" | "retrospectiveThresholds" | "rainfallIncrementMinutes"
   >,
 ): PreparedHydrographResult {
   const parsed = parseValidPointsAndConflicts(rawPoints);
-  if (!parsed) {
+  if (!parsed || !Number.isFinite(station.nominalCadenceMinutes) || station.nominalCadenceMinutes <= 0) {
     return {
       status: "unavailable",
       reasonCode: "invalid_timestamps_or_station",
@@ -352,7 +375,7 @@ export function prepareHydrograph(
     validPoints,
     maxGapThresholdMinutes * 60 * 1000,
   );
-  const summary = summarizeExtremesAndRainfall(validPoints);
+  const summary = summarizeExtremesAndRainfall(validPoints, station.rainfallIncrementMinutes);
 
   return {
     status: "ready",
@@ -405,7 +428,7 @@ export function sliceHydrographInterval(
   return {
     ...prepared,
     ...buildSegmentsAndGaps(points, prepared.maxGapThresholdMinutes * 60_000),
-    ...summarizeExtremesAndRainfall(points),
+    ...summarizeExtremesAndRainfall(points, prepared.rainfallIncrementMinutes),
     points,
     conflicts,
     unresolvedConflictCount: conflicts.length,
@@ -414,34 +437,86 @@ export function sliceHydrographInterval(
   };
 }
 
-/**
- * Classifies only adjacent, usable pairs within the same plotted segment.
- * A pair on opposite sides of the threshold has no timed crossing.
- */
+type ReadyHydrograph = Extract<PreparedHydrographResult, { status: "ready" }>;
+
+function* usablePairs(hydrograph: ReadyHydrograph) {
+  for (const { points } of hydrograph.segments) {
+    for (let index = 1; index < points.length; index += 1) {
+      const previous = points[index - 1];
+      const current = points[index];
+      if (previous.qualityFlag === "suspect" || current.qualityFlag === "suspect") continue;
+      yield { previous, current, elapsedMs: current.epochMs - previous.epochMs };
+    }
+  }
+}
+
+/** Pair support describes this slice only. It cannot establish full event coverage. */
+export function summarizeHydrograph(hydrograph: ReadyHydrograph) {
+  let coveredMs = 0;
+  let riseCmH: number | null = null;
+  let fallCmH: number | null = null;
+  for (const { previous, current, elapsedMs } of usablePairs(hydrograph)) {
+    coveredMs += elapsedMs;
+    const rate = (current.stageCm - previous.stageCm) * 3_600_000 / elapsedMs;
+    if (rate > 0 && (riseCmH === null || rate > riseCmH)) riseCmH = rate;
+    if (rate < 0 && (fallCmH === null || rate < fallCmH)) fallCmH = rate;
+  }
+  let peak: ValidatedHydrographPoint | null = null;
+  let minimum: ValidatedHydrographPoint | null = null;
+  let usableCount = 0;
+  for (const pt of hydrograph.points) {
+    if (pt.qualityFlag === "suspect") continue;
+    usableCount += 1;
+    if (!peak || pt.stageCm > peak.stageCm) peak = pt;
+    if (!minimum || pt.stageCm < minimum.stageCm) minimum = pt;
+  }
+  return {
+    coveredMs, usableCount, peak, minimum, riseCmH, fallCmH,
+    coverageFraction: coveredMs / (hydrograph.endEpochMs - hydrograph.startEpochMs),
+    timeToPeakMs: peak ? peak.epochMs - hydrograph.startEpochMs : null,
+  };
+}
+
+type CrossingBracket = { fromUtc: string; toUtc: string; direction: "up" | "down" };
+
+/** A crossing is bracketed by two samples. Its precise time remains unknown. */
 export function summarizeRetrospectiveThresholds(
-  hydrograph: Extract<PreparedHydrographResult, { status: "ready" }>,
+  hydrograph: ReadyHydrograph,
 ) {
   return hydrograph.retrospectiveThresholds
-    .filter((reference) => reference.source.trim() && reference.referenceDate.trim())
+    .filter((reference) =>
+      reference.source.trim() && reference.referenceDate.trim() &&
+      Number.isFinite(reference.stageCm) &&
+      (!reference.stationId || reference.stationId === hydrograph.stationId))
     .map((reference) => {
       let aboveMs = 0;
       let coveredMs = 0;
-      for (const { points } of hydrograph.segments) {
-        for (let index = 1; index < points.length; index += 1) {
-          const previous = points[index - 1];
-          const current = points[index];
-          if (previous.qualityFlag === "suspect" || current.qualityFlag === "suspect") continue;
-
-          const previousAbove = previous.stageCm > reference.stageCm;
-          const currentAbove = current.stageCm > reference.stageCm;
-          if (previousAbove !== currentAbove) continue;
-
-          const elapsedMs = current.epochMs - previous.epochMs;
-          coveredMs += elapsedMs;
-          if (currentAbove) aboveMs += elapsedMs;
+      let firstCrossing: CrossingBracket | null = null;
+      let lastCrossing: CrossingBracket | null = null;
+      for (const { previous, current, elapsedMs } of usablePairs(hydrograph)) {
+        const previousAbove = previous.stageCm > reference.stageCm;
+        const currentAbove = current.stageCm > reference.stageCm;
+        if (previousAbove !== currentAbove) {
+          lastCrossing = {
+            fromUtc: previous.timestampUtc, toUtc: current.timestampUtc,
+            direction: currentAbove ? "up" : "down",
+          };
+          firstCrossing ??= lastCrossing;
+          continue;
         }
+        coveredMs += elapsedMs;
+        if (currentAbove) aboveMs += elapsedMs;
       }
-      return { reference, coveredMs, aboveMs: coveredMs > 0 ? aboveMs : null };
+      const aboveAtEdge = (point: ValidatedHydrographPoint) =>
+        point.qualityFlag === "suspect" ? null : point.stageCm > reference.stageCm;
+      return {
+        stationId: hydrograph.stationId, unit: "cm" as const,
+        type: "documentary" as const, operationalStatus: "unconfirmed" as const,
+        reference, coveredMs, aboveMs: coveredMs > 0 ? aboveMs : null,
+        firstCrossing, lastCrossing,
+        startsAbove: aboveAtEdge(hydrograph.points[0]),
+        endsAbove: aboveAtEdge(hydrograph.points[hydrograph.points.length - 1]),
+      };
     });
 }
 

@@ -3,9 +3,11 @@
 import { useRef, useState } from "react";
 import { EventComparisonPanel } from "./EventComparisonPanel";
 import { EventDetailPanel } from "./EventDetailPanel";
+import { HistoricalSeriesPanel } from "./HistoricalSeriesPanel";
 import {
   formatCivilDateRangePtBr,
   historyClassificationLabels,
+  historyStatusLabels,
   matchesPublicEventSearch,
   summarizePublicHistory,
   type PublicHistory,
@@ -31,6 +33,8 @@ export function FloodHistorySection({
   const [year, setYear] = useState("");
   const [station, setStation] = useState("");
   const [classification, setClassification] = useState("");
+  const [quality, setQuality] = useState("");
+  const [explore, setExplore] = useState<{ id: string; revision: number }>();
   const [sort, setSort] = useState("newest_first");
   const [eventId, setEventId] = useState(history.defaults?.event ?? "");
 
@@ -54,6 +58,8 @@ export function FloodHistorySection({
       (event) =>
         matchesPublicEventSearch(event, search) &&
         (!year || event.start.slice(0, 4) === year) &&
+        (!quality || event.stations.some((obs) =>
+          obs.status === quality && (!station || (station === obs.stationId && obs.hasVerifiedMeasurement)))) &&
         (!station ||
           event.stations.some(
             ({ stationId, hasVerifiedMeasurement }) =>
@@ -74,12 +80,13 @@ export function FloodHistorySection({
   ] as const;
 
   const hasActiveFilters = Boolean(
-    search.trim() || year || station || classification || sort !== "newest_first",
+    search.trim() || year || station || quality || classification || sort !== "newest_first",
   );
 
   const activeFilterPills: string[] = [];
   if (search.trim()) activeFilterPills.push(`Busca: "${search.trim()}"`);
   if (year) activeFilterPills.push(`Ano: ${year}`);
+  if (quality) activeFilterPills.push(historyStatusLabels[quality as keyof typeof historyStatusLabels]);
   if (station) {
     const stationName =
       stations.find(({ id }) => id === station)?.name ?? station;
@@ -96,6 +103,7 @@ export function FloodHistorySection({
     setSearch("");
     setYear("");
     setStation("");
+    setQuality("");
     setClassification("");
     setSort("newest_first");
     setEventId(history.defaults?.event ?? "");
@@ -213,7 +221,7 @@ export function FloodHistorySection({
               />
             </label>
           </div>
-          <div className="history-filters-grid">
+          <div className="history-filters-grid" style={{gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,200px),1fr))"}}>
             <label className="history-filter-field" htmlFor="history-filter-year">
               <span className="history-filter-label">Filtrar por ano</span>
               <select
@@ -260,6 +268,15 @@ export function FloodHistorySection({
                   <option key={id} value={id}>
                     {label}
                   </option>
+                ))}
+              </select>
+            </label>
+            <label className="history-filter-field" htmlFor="history-filter-quality">
+              <span className="history-filter-label">Qualidade por estação</span>
+              <select id="history-filter-quality" value={quality} onChange={(e) => setQuality(e.target.value)}>
+                <option value="">Todos os estados</option>
+                {Object.entries(historyStatusLabels).map(([id, label]) => (
+                  <option key={id} value={id}>{label}</option>
                 ))}
               </select>
             </label>
@@ -405,6 +422,8 @@ export function FloodHistorySection({
                   event={selected}
                   stations={stations}
                   localSeriesAvailable={localSeriesAvailable}
+                  onExplore={synthetic ? undefined : () =>
+                    setExplore((prev) => ({ id: selected.id, revision: (prev?.revision ?? 0) + 1 }))}
                   detailHeadingRef={detailHeadingRef}
                   onReturnToTimeline={handleReturnToTimeline}
                 />
@@ -430,6 +449,9 @@ export function FloodHistorySection({
           </div>
         )}
 
+        {!synthetic && events.length > 0 && (
+          <HistoricalSeriesPanel history={history} explore={explore} localAvailable={localSeriesAvailable} />
+        )}
         <EventComparisonPanel {...history} />
 
         <section

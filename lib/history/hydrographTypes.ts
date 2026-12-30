@@ -7,11 +7,13 @@ export type HistoricalStationId =
   | "INEA-213042120"
   | "RHN-58788600"
   | "RHN-58770000"
+  | "INEA-BE7176FE"
   | "INEA-58789000";
 
 export type StageDisplayUnit = "cm" | "m";
 
 export type RetrospectiveStationThreshold = {
+  readonly stationId?: HistoricalStationId;
   readonly id: string;
   readonly label: string;
   readonly stageCm: number;

@@ -5,7 +5,7 @@ import {
   prepareHydrograph,
   type RawHydrographPoint,
 } from "@/lib/history/hydrographCore";
-import type { HistoricalStationId } from "@/lib/history/hydrographTypes";
+import type { ExportProvenanceInput } from "@/lib/history/exportFormats";
 import { HistoricalHydrographViewer } from "./HistoricalHydrographViewer";
 
 type VerificationFilter = "all" | "verified" | "unverified";
@@ -63,18 +63,12 @@ const countFormat = new Intl.NumberFormat("pt-BR");
 const renderStage = (value: number | null) =>
   value === null ? "—" : stage.format(value);
 
-function mapStationToHistoricalId(stationId: string): HistoricalStationId {
-  if (stationId === "INEA-BE7176FE") return "INEA-58789000";
-  if (stationId === "INEA-213042120") return "INEA-213042120";
-  return "INEA-213042120";
-}
-
 function mapRowQualityFlag(row: ArchiveRow): RawHydrographPoint["qualityFlag"] {
   if (row.conflict > 0) return "suspect";
   const effective = row.corrected ?? row.raw;
   if (effective === null) return "missing";
   const quality = (row.quality ?? row.origin ?? "").toLowerCase();
-  if (quality === "suspeito" || quality === "invalidado") return "suspect";
+  if (quality === "suspeito" || quality === "invalidado" || row.verificationState !== "verified") return "suspect";
   if (quality === "ajustado" || quality === "consolidado") return "adjusted";
   return "valid";
 }
@@ -99,6 +93,10 @@ export function PrivateIneaHistory() {
   const [date, setDate] = useState("");
   const [verification, setVerification] = useState<VerificationFilter>("all");
   const [unavailable, setUnavailable] = useState(false);
+  const [pinned, setPinned] = useState<{
+    graph: Extract<ReturnType<typeof prepareHydrograph>, {status: "ready"}>;
+    provenance: ExportProvenanceInput;
+  }>();
 
   useEffect(() => {
     if (window.location.origin !== "http://127.0.0.1:3177") return;
@@ -117,15 +115,18 @@ export function PrivateIneaHistory() {
       .then(async (response) => {
         if (!response.ok) throw new Error("Dia indisponível");
         const data: ArchiveDay = await response.json();
-        if (
-          !controller.signal.aborted &&
-          data.unit === "cm" &&
-          Array.isArray(data.stations)
-        ) {
-          setDay(data);
-          setStations(data.stations);
-          setUnavailable(false);
-        }
+        if (controller.signal.aborted) return;
+        const consistentRights =
+          (data.classification === "private_inea_archive" && data.authorizationStatus === "blocked_authorization") ||
+          (data.classification === "synthetic_fixture" && data.authorizationStatus === "synthetic");
+        if (!consistentRights || data.crosswalkValidated !== false || data.unit !== "cm" ||
+            (data.station !== "INEA-213042120" && data.station !== "INEA-BE7176FE") ||
+            (station && station !== data.station) || (date && date !== data.date) ||
+            data.verification !== verification || !Array.isArray(data.stations) ||
+            !Array.isArray(data.rows)) throw new Error("Recorte incompatível");
+        setDay(data);
+        setStations(data.stations);
+        setUnavailable(false);
       })
       .catch(() => {
         if (!controller.signal.aborted) setUnavailable(true);
@@ -147,14 +148,16 @@ export function PrivateIneaHistory() {
   );
 
   const hydrograph = useMemo(() => {
-    if (!day || visible.length === 0) return null;
+    if (!day || visible.length === 0 ||
+        (day.station !== "INEA-BE7176FE" && day.station !== "INEA-213042120")) return null;
     const rawPoints: RawHydrographPoint[] = visible.map((row) => ({
       timestampUtc: row.time,
       stageCm: row.conflict > 0 ? null : (row.corrected ?? row.raw),
+      unresolved: row.conflict > 0,
       qualityFlag: mapRowQualityFlag(row),
     }));
     return prepareHydrograph(rawPoints, {
-      stationId: mapStationToHistoricalId(day.station),
+      stationId: day.station,
       stationName: `${day.label} (${day.station}${day.anaFluCrossReference ? ` · ref. ANA ${day.anaFluCrossReference}` : ""})`,
       nativeStageUnit: "cm",
       nominalCadenceMinutes: 15,
@@ -162,9 +165,23 @@ export function PrivateIneaHistory() {
     });
   }, [day, visible]);
 
-  if (!day) return null;
+  if (!day) return unavailable ? <p role="status">Acervo privado indisponível.</p> : null;
 
   const isSynthetic = day.classification === "synthetic_fixture";
+  const provenance: ExportProvenanceInput = {
+    datasetId: `private-inea-${day.station.toLowerCase()}-${day.date}`,
+    title: `${day.label} (${day.station}) — ${day.date} UTC · ${day.verification}`,
+    stationId: day.station,
+    stationName: day.label,
+    source: day.source,
+    classification: isSynthetic ? "synthetic" : "processed",
+    authorizationStatus: isSynthetic ? "synthetic" : "blocked_authorization",
+    unit: day.unit,
+    timezone: "UTC",
+    sourceOffset: day.clockNote,
+    crosswalkValidated: false,
+    datumContinuityVerified: false,
+  };
 
   return (
     <article
@@ -260,11 +277,19 @@ export function PrivateIneaHistory() {
           {countFormat.format(day.summary.gapCount)} lacuna(s) &gt; 15 min ·{" "}
           {countFormat.format(day.summary.conflictRows)} conflito(s)
           {day.summary.minStageCm !== null && day.summary.maxStageCm !== null
-            ? ` · Mín ${renderStage(day.summary.minStageCm)} cm / Máx ${renderStage(day.summary.maxStageCm)} cm`
+            ? ` · Mín ${renderStage(day.summary.minStageCm)} cm / Máx ${renderStage(day.summary.maxStageCm)} cm em leituras verificadas sem conflito`
             : ""}
         </p>
       )}
 
+      {pinned && pinned.provenance.classification === provenance.classification && (
+        <section>
+          <strong>Recorte fixado · {pinned.provenance.title}</strong>
+          <p>Escolha outro dia ou estação para comparar os recortes com eixos independentes. A continuidade das réguas não foi verificada.</p>
+          <button type="button" className="stage-chip" onClick={() => setPinned(undefined)}>Remover recorte fixado</button>
+          <HistoricalHydrographViewer hydrograph={pinned.graph} exportProvenance={pinned.provenance} />
+        </section>
+      )}
       {unavailable ? (
         <p role="status">Recorte privado indisponível.</p>
       ) : loading ? (
@@ -276,25 +301,14 @@ export function PrivateIneaHistory() {
       ) : (
         <>
           {hydrograph?.status === "ready" && (
-            <HistoricalHydrographViewer
-              hydrograph={hydrograph}
-              exportProvenance={{
-                datasetId: `private-inea-${day.station.toLowerCase()}-${day.date}`,
-                title: `${day.label} (${day.station}) — ${day.date} UTC`,
-                stationId: day.station,
-                stationName: day.label,
-                source: day.source,
-                classification: isSynthetic ? "synthetic" : "processed",
-                authorizationStatus:
-                  day.authorizationStatus ?? "blocked_authorization",
-                unit: day.unit,
-                timezone: "UTC",
-                sourceOffset: day.clockNote,
-                crosswalkValidated: false,
-                datumContinuityVerified: false,
-              }}
-            />
+            <>
+              <button type="button" className="stage-chip" onClick={() => setPinned({graph: hydrograph, provenance})}>
+                Fixar dia para comparar
+              </button>
+              <HistoricalHydrographViewer hydrograph={hydrograph} exportProvenance={provenance} />
+            </>
           )}
+          {hydrograph?.status === "unavailable" && <p role="status">{hydrograph.message}</p>}
           <div className="table-scroll">
             <table className="stages-table">
               <caption>
