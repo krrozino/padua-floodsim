@@ -261,25 +261,31 @@ describe("Deterministic order-independent conflict resolution and Detalhada/hist
     const forward = normalizeAnaSeries(
       { status: "OK", code: 200, items },
       BASE,
-      "-03:00",
+      "Z",
       "observed",
     );
     const reversed = normalizeAnaSeries(
       { status: "OK", code: 200, items: [...items].reverse() },
       BASE,
-      "-03:00",
+      "Z",
       "observed",
     );
     const shuffled = normalizeAnaSeries(
       { status: "OK", code: 200, items: shuffleWithSeed(items, 99) },
       BASE,
-      "-03:00",
+      "Z",
       "observed",
     );
 
+    // Acquisition order is a property of the input, not the resolved series.
+    assert.equal(forward.quality?.outOfOrder, false);
+    assert.equal(reversed.quality?.outOfOrder, false);
+    assert.equal(shuffled.quality?.outOfOrder, true);
     const expectedJson = JSON.stringify(forward);
     assert.equal(JSON.stringify(reversed), expectedJson);
-    assert.equal(JSON.stringify(shuffled), expectedJson);
+    assert.equal(JSON.stringify({
+      ...shuffled, quality: { ...shuffled.quality, outOfOrder: false },
+    }), expectedJson);
 
     assert.equal(forward.rows.length, 3);
     // 12:30 (0 m), 12:15 (2.55 m winning revision), 12:00 (null due to conflict)
@@ -292,16 +298,16 @@ describe("Deterministic order-independent conflict resolution and Detalhada/hist
       ],
     );
     assert.equal(forward.conflicts?.length, 1);
-    assert.equal(forward.conflicts?.[0].measuredAt, "2026-06-01T15:00:00.000Z");
+    assert.equal(forward.conflicts?.[0].measuredAt, "2026-06-01T12:00:00.000Z");
     assert.deepEqual(forward.conflicts?.[0].candidates, [
       {
-        updatedAt: "2026-06-01T15:05:00.000Z",
+        updatedAt: "2026-06-01T12:05:00.000Z",
         stageM: 5,
         rawStageCm: 500,
         qcStatus: "0",
       },
       {
-        updatedAt: "2026-06-01T15:05:00.000Z",
+        updatedAt: "2026-06-01T12:05:00.000Z",
         stageM: 5.01,
         rawStageCm: 501,
         qcStatus: "0",

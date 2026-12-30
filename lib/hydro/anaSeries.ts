@@ -28,6 +28,7 @@ interface ParsedAnaRainfall {
 }
 
 interface ParsedAnaRow {
+  originals: Pick<AnaStage, "originalMeasuredAt" | "originalUpdatedAt" | "originalStage">;
   measuredAt: string;
   updatedAt: string | null;
   publishedAt: string | null;
@@ -49,7 +50,25 @@ function parseCalendar(value: unknown): string {
   return local;
 }
 
+// ANA CODIH/SGH, 2026-12-17. Only the two telemetry fields, never historical files.
+export function resolveAnaTelemetryOffset(offset?: string): string {
+  const configured = offset?.trim();
+  if (configured && configured !== "Z" && configured !== "+00:00") {
+    throw new Error("ANA telemetry offset must be UTC");
+  }
+  return "Z";
+}
+
 function anaInstant(value: unknown, offset: string): string {
+  if (typeof value === "string") {
+    const suffix = /(Z|[+-]\d{2}:\d{2})$/.exec(value)?.[0];
+    if (suffix) {
+      if (suffix !== offset && !(offset === "Z" && suffix === "+00:00")) {
+        throw new Error("ANA timestamp offset mismatch");
+      }
+      value = value.slice(0, -suffix.length);
+    }
+  }
   const local = parseCalendar(value);
   if (offset === ANA_UNCONFIRMED_OFFSET) return local;
   const instant = new Date(`${local}${offset}`);
@@ -81,6 +100,9 @@ function extractStageFromRow(
   endpointKind: AnaEndpointKind,
 ): { stageM: number | null; rawStageCm: number | null; qcStatus?: string } {
   if (endpointKind === "adotada") {
+    if ([row.Unidade, row.Cota_Unidade].some((unit) => unit != null && unit !== "cm")) {
+      throw new Error("ANA stage unit invalid");
+    }
     const status = row.Cota_Adotada_Status;
     const qcStatus = typeof status === "string" ? status : undefined;
     const parsed = parseDecimalNumber(row.Cota_Adotada);
@@ -284,7 +306,15 @@ export function normalizeAnaSeries(
     windowMs = options.windowMs;
   }
 
+  const telemetry = classification === "observed" && expectedStationId === ANA_STATION_ID &&
+    endpointKind === "adotada";
+  if (telemetry) sourceOffset = resolveAnaTelemetryOffset(sourceOffset);
   const unconfirmed = sourceOffset === ANA_UNCONFIRMED_OFFSET;
+  let duplicates = 0;
+  let revisions = 0;
+  let ascending = false;
+  let descending = false;
+  let lastTime = "";
   const retrievedAtMs = retrievedAt.getTime();
   const groupedByMeasuredAt = new Map<string, ParsedAnaRow[]>();
 
@@ -300,8 +330,10 @@ export function normalizeAnaSeries(
     const measuredAt = anaInstant(row.Data_Hora_Medicao, sourceOffset);
     const updatedAt =
       row.Data_Atualizacao == null ? null : anaInstant(row.Data_Atualizacao, sourceOffset);
-    const publishedAt =
-      row.Data_Publicacao == null ? null : anaInstant(row.Data_Publicacao, sourceOffset);
+    // Data_Publicacao has no institutional clock confirmation without a suffix.
+    const publishedAt = row.Data_Publicacao == null ||
+      (telemetry && !/(?:Z|\+00:00)$/.test(String(row.Data_Publicacao)))
+      ? null : anaInstant(row.Data_Publicacao, sourceOffset);
 
     if (!unconfirmed) {
       const measurement = Date.parse(measuredAt);
@@ -318,6 +350,12 @@ export function normalizeAnaSeries(
     const { stageM, rawStageCm, qcStatus } = extractStageFromRow(row, endpointKind);
     const rainfall = extractRainfallFromRow(row);
     const parsedRow: ParsedAnaRow = {
+      originals: telemetry ? {
+        originalMeasuredAt: row.Data_Hora_Medicao as string,
+        originalUpdatedAt: (row.Data_Atualizacao ?? null) as string | null,
+        originalStage: typeof row.Cota_Adotada === "number" || typeof row.Cota_Adotada === "string"
+          ? row.Cota_Adotada : null,
+      } : {},
       measuredAt,
       updatedAt,
       publishedAt,
@@ -327,6 +365,11 @@ export function normalizeAnaSeries(
       rainfall,
     };
 
+    if (lastTime) {
+      ascending ||= measuredAt > lastTime;
+      descending ||= measuredAt < lastTime;
+    }
+    lastTime = measuredAt;
     const bucket = groupedByMeasuredAt.get(measuredAt);
     if (bucket) {
       bucket.push(parsedRow);
@@ -350,7 +393,12 @@ export function normalizeAnaSeries(
     const winningUpdatedAt = maxTimestamp(group.map((item) => item.updatedAt));
     const winningGroup = group.filter((item) => item.updatedAt === winningUpdatedAt);
 
-    const first = winningGroup[0];
+    const first = winningGroup.sort((a,b) =>
+      JSON.stringify(a.originals).localeCompare(JSON.stringify(b.originals)))[0];
+    const unique = new Set(group.map(({updatedAt, rawStageCm, qcStatus, rainfall}) =>
+      JSON.stringify([updatedAt, rawStageCm, qcStatus, rainfall])));
+    duplicates += group.length - unique.size;
+    revisions += new Set(group.map(item => item.updatedAt)).size - 1;
     const allAgreeOnStage = winningGroup.every(
       (item) =>
         item.stageM === first.stageM &&
@@ -365,6 +413,7 @@ export function normalizeAnaSeries(
 
     if (allAgreeOnStage) {
       rows.push({
+        ...first.originals,
         measuredAt,
         updatedAt: winningUpdatedAt,
         stageM: first.stageM,
@@ -460,6 +509,8 @@ export function normalizeAnaSeries(
 
   return {
     classification,
+    ...(telemetry ? { parserVersion: "ana-adotada-utc-v1",
+      quality: { duplicates, revisions, outOfOrder: ascending && descending } } : {}),
     stationId: expectedStationId as typeof ANA_STATION_ID,
     retrievedAt: retrievedAt.toISOString(),
     sourceOffset,

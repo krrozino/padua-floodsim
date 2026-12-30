@@ -30,14 +30,14 @@ test("normalizeAnaSeries produces order-independent rainfall output when same-ti
   const forward = normalizeAnaSeries(
     { status: "OK", code: 200, items: rows },
     retrievedAt,
-    "-03:00",
+    "Z",
     "observed",
     { endpointKind: "adotada" },
   );
   const reversed = normalizeAnaSeries(
     { status: "OK", code: 200, items: [...rows].reverse() },
     retrievedAt,
-    "-03:00",
+    "Z",
     "observed",
     { endpointKind: "adotada" },
   );

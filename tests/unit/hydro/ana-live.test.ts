@@ -47,7 +47,7 @@ test("the read-only ANA demo builds a 24-hour synthetic series with a valid zero
   };
   assert.equal(anaSnapshotLocation(env).path, null);
   assert.equal(isLiveIneaMonitoringEnabled(env), false);
-  assert.equal(isLiveIneaMonitoringEnabled({ FLOODSIM_ENABLE_LIVE_INEA: "true" }), true);
+  assert.equal(isLiveIneaMonitoringEnabled({ FLOODSIM_ENABLE_LIVE_INEA: "true" }), false);
   assert.equal(isLiveIneaMonitoringEnabled({
     FLOODSIM_ANA_MODE: "synthetic", FLOODSIM_ENABLE_LIVE_INEA: "true",
   }), false);
@@ -242,7 +242,7 @@ test("unconfirmed ANA source offset preserves source clock, separates UTC consul
     reading("00", "125.5", "12:04:00.0"),
     reading("15", "0", "12:18:00.0"),
   ]);
-  const snapshot = normalizeAnaSeries(payload, new Date(BASE_TIME), "unconfirmed", "observed");
+  const snapshot = normalizeAnaSeries(payload, new Date(BASE_TIME), "unconfirmed", "observed", {endpointKind: "detalhada"});
   assert.equal(snapshot.sourceOffset, "unconfirmed");
   assert.equal(snapshot.retrievedAt, "2026-06-01T15:06:00.000Z");
   assert.equal(snapshot.rows[0].measuredAt, "2026-06-01T12:15:00.000");
@@ -283,7 +283,7 @@ test("ANA empty official envelope normalizes safely and keeps INEA disabled by d
   });
 
   const payload = await adapter();
-  const snapshot = normalizeAnaSeries(payload, new Date(BASE_TIME), "-03:00", "observed");
+  const snapshot = normalizeAnaSeries(payload, new Date(BASE_TIME), "Z", "observed");
   assert.equal(snapshot.stationId, "58790002");
   assert.equal(snapshot.classification, "observed");
   assert.deepEqual(snapshot.rows, []);

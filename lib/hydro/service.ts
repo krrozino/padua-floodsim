@@ -81,9 +81,9 @@ function buildUnavailableResponse(
       status: "unavailable",
       sourceOffset: "-03:00",
       hasMeasurements: false,
-      timezoneConfirmed: true,
+      timezoneConfirmed: false,
     }),
-    timezoneConfirmed: true,
+    timezoneConfirmed: false,
     ageMinutes: null,
     freshnessPolicy: {
       expectedCadenceMinutes: INEA_FRESHNESS_POLICY.expectedCadenceMinutes,

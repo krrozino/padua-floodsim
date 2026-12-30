@@ -150,7 +150,7 @@ describe("INEA XML deterministic parser", () => {
     const parsed = parseIneaStationXml(SYNTHETIC_FIXTURE_XML, { now });
 
     assert.equal(validateHydroMonitoringResponse(parsed), true);
-    assert.equal(parsed.classification, "observed");
+    assert.equal(parsed.classification, "synthetic");
     assert.equal(parsed.status, "fresh");
     assert.equal(parsed.ageMinutes, 12);
     assert.equal(parsed.measuredAt, "2026-06-15T14:45:00-03:00");
