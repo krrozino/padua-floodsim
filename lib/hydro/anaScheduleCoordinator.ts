@@ -1,3 +1,4 @@
+import type { AnaIngestCounts } from "./anaArchive.ts";
 import type { AnaMode, AnaReading, AnaSnapshot } from "./anaContract.ts";
 
 export const ANA_MAX_DAILY_QUERIES = 96;
@@ -39,6 +40,10 @@ export interface AnaScheduleCoordinatorStatus {
   lastErrorCode: string | null;
   lastExecutionId: string | null;
   atomicBackendConfigured: boolean;
+  lastIngest?: AnaIngestCounts | null;
+  durationMs?: number | null;
+  authAttempts?: number | null;
+  remaining?: number;
 }
 
 export type AnaLeaseAcquireResult =
@@ -60,6 +65,7 @@ export interface AnaScheduleCoordinator {
     utcDate: string,
     cap: number,
     classification?: AnaMode,
+    fencing?: { channelKey: string; executionId: string },
   ): Promise<{ allowed: boolean; count: number; cap: number }>;
   getStatus(
     utcDate: string,
@@ -80,7 +86,9 @@ export interface AnaSharedMeasurementStore extends AnaScheduleCoordinator {
     executionId: string;
     outcome: "ok" | "error" | "budget_exhausted";
     errorCode?: string | null;
+    authAttempts?: number;
   }): Promise<void>;
+  applyRetention?(classification: AnaMode): Promise<void>;
   saveSnapshot(
     snapshot: AnaSnapshot,
     fencing?: { channelKey: string; executionId: string },

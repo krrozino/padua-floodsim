@@ -2,14 +2,12 @@ import { handleSchedule, type ScheduleMetadata } from "@vercel/schedules";
 import type { RuntimeCache } from "@vercel/functions";
 import { Pool } from "pg";
 import {
-  ANA_UNCONFIRMED_OFFSET,
-  isAnaOffset,
+  ANA_SCHEDULE_CADENCE_MS,
   resolveAnaScheduleCadenceMs,
   type AnaSnapshot,
 } from "./anaContract.ts";
 import {
   createPostgresAnaSharedStore,
-  ensureAnaPostgresSchema,
   resolveAnaSharedPostgresConfig,
   type PgPoolOrClient,
 } from "./anaPostgresStore.ts";
@@ -19,10 +17,10 @@ import {
   refreshAnaRuntimeCache,
 } from "./anaRuntimeCache.ts";
 import { AnaSharedStoreUnavailableError } from "./anaScheduleCoordinator.ts";
-import { normalizeAnaSeries } from "./anaSeries.ts";
+import { resolveAnaTelemetryOffset } from "./anaSeries.ts";
 import { runAnaSharedCollection } from "./anaSharedCollector.ts";
 import { createAnaSyntheticSnapshot } from "./anaSynthetic.ts";
-import { createAnaAdapter } from "./providers/anaAdapter.ts";
+import { assertAnaCollectionApproved } from "./hydroRights.ts";
 
 export const DEFAULT_ANA_SCHEDULE_NAME = "ana-58790002-collect";
 
@@ -43,7 +41,7 @@ export async function runAnaScheduledCollection(
   if (metadata.name !== expectedName) {
     throw new Error("Unexpected schedule name");
   }
-  if (env.VERCEL_ENV === "production" && env.FLOODSIM_ALLOW_PROD_SCHEDULE !== "true") {
+  if (env.VERCEL_ENV === "production") {
     throw new Error("Scheduled ANA collection is disabled in production");
   }
 
@@ -58,11 +56,10 @@ export async function runAnaScheduledCollection(
     if (env.FLOODSIM_ENABLE_ANA_UPDATER !== "true") {
       throw new Error("ANA observed updater is disabled");
     }
-    const offset = env.FLOODSIM_ANA_SOURCE_OFFSET;
-    if (!offset || !isAnaOffset(offset) || offset === ANA_UNCONFIRMED_OFFSET) {
-      throw new Error("ANA observed source offset is missing or unconfirmed");
-    }
+    assertAnaCollectionApproved(env);
+    resolveAnaTelemetryOffset(env.FLOODSIM_ANA_SOURCE_OFFSET);
     const cadenceMs = resolveAnaScheduleCadenceMs(env);
+    if (cadenceMs < ANA_SCHEDULE_CADENCE_MS) throw new Error("Invalid ANA observed cadence");
     if (env.FLOODSIM_ANA_SHARED_STORE_PATH?.trim()) {
       throw new AnaSharedStoreUnavailableError(
         "Modo observado agendado não aceita SQLite local; utilize FLOODSIM_ANA_SHARED_POSTGRES_URL.",
@@ -75,30 +72,10 @@ export async function runAnaScheduledCollection(
       );
     }
 
-    let collectSnapshot: (() => Promise<AnaSnapshot>) | undefined;
-    if (options?.collectObserved) {
-      collectSnapshot = options.collectObserved;
-    } else {
-      const identifier = env.FLOODSIM_ANA_IDENTIFIER;
-      const password = env.FLOODSIM_ANA_PASSWORD;
-      if (!identifier || !password) {
-        throw new Error("ANA observed configuration incomplete");
-      }
-      const sessionStore = createSealedRuntimeAnaSessionStore({
-        env,
-        cache: options?.cache,
-        now,
-      });
-      const fetchSeries = createAnaAdapter({
-        identifier,
-        password,
-        fetcher: options?.fetcher,
-        now,
-        sessionStore,
-      });
-      collectSnapshot = async () =>
-        normalizeAnaSeries(await fetchSeries(), new Date(now()), offset, "observed");
-    }
+    // Only the test injection skips the sealed session. Every real HTTP
+    // attempt is reserved by the shared collector, including a 401 renewal.
+    const sessionStore = options?.collectObserved ? undefined :
+      createSealedRuntimeAnaSessionStore({ env, cache: options?.cache, now });
 
     let ownedPool: Pool | null = null;
     try {
@@ -107,7 +84,6 @@ export async function runAnaScheduledCollection(
       ownedPool?.on("error", () => {
         // Pool idle errors surface on active queries as AnaSharedStoreUnavailableError.
       });
-      await ensureAnaPostgresSchema(pgClient);
       const store = createPostgresAnaSharedStore({ client: pgClient, now });
       const result = await runAnaSharedCollection({
         executionId: metadata.executionId,
@@ -117,7 +93,8 @@ export async function runAnaScheduledCollection(
         now,
         officialCadenceMs: cadenceMs,
         fetcher: options?.fetcher,
-        collectSnapshot,
+        sessionStore,
+        collectSnapshot: options?.collectObserved,
       });
       return result.status === "saved" ? "saved" : "skipped";
     } finally {

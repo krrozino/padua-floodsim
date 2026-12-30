@@ -103,7 +103,7 @@ test("CLI run-ana-snapshot fails closed in observed mode without store and works
   const observedNoStore = await runNode(cliPath, ["--observed", "--once"], {
     FLOODSIM_ANA_SHARED_STORE_PATH: undefined,
     FLOODSIM_ENABLE_ANA_UPDATER: "true",
-    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+    FLOODSIM_ANA_SOURCE_OFFSET: "Z",
     FLOODSIM_ANA_IDENTIFIER: "id",
     FLOODSIM_ANA_PASSWORD: "pw",
   });
@@ -448,7 +448,7 @@ test("CLI run-ana-snapshot blocks --observed --start without store, rejects rela
     FLOODSIM_ANA_SHARED_STORE_PATH: undefined,
     FLOODSIM_ANA_OBSERVED_SNAPSHOT: join(dir, "legacy.json"),
     FLOODSIM_ENABLE_ANA_UPDATER: "true",
-    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+    FLOODSIM_ANA_SOURCE_OFFSET: "Z",
     FLOODSIM_ANA_IDENTIFIER: "id",
     FLOODSIM_ANA_PASSWORD: "pw",
   });
@@ -464,7 +464,7 @@ test("CLI run-ana-snapshot blocks --observed --start without store, rejects rela
   const obsIgnoreCadence = await runNode(cliPath, ["--observed", "--run-once", "--ignore-cadence"], {
     FLOODSIM_ANA_SHARED_STORE_PATH: dbPath,
     FLOODSIM_ENABLE_ANA_UPDATER: "true",
-    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+    FLOODSIM_ANA_SOURCE_OFFSET: "Z",
     FLOODSIM_ANA_IDENTIFIER: "id",
     FLOODSIM_ANA_PASSWORD: "pw",
   });
@@ -559,7 +559,7 @@ test("CLI run-ana-snapshot PostgreSQL mode fails closed on ambiguity, insecure T
       {
         FLOODSIM_ANA_SHARED_POSTGRES_URL: "postgresql://u:p@127.0.0.1:5432/db?sslmode=require",
         FLOODSIM_ENABLE_ANA_UPDATER: "true",
-        FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+        FLOODSIM_ANA_SOURCE_OFFSET: "Z",
         FLOODSIM_ANA_IDENTIFIER: "id",
         FLOODSIM_ANA_PASSWORD: "pw",
       },
@@ -688,7 +688,7 @@ test("CLI run-ana-snapshot wires two concurrent instances in PostgreSQL mode wit
 
   assert.equal(exitA, 0);
   assert.equal(exitB, 0);
-  assert.equal(schemaStatements, 10);
+  assert.equal(schemaStatements, 16);
   assert.equal(budgetCount, 1);
   assert.ok(observations > 0);
   assert.equal(fetchCalls, 0);

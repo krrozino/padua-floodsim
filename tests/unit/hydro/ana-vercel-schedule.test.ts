@@ -216,8 +216,8 @@ function anaPayload(minute: string, stageCm: string | null) {
     items: [
       {
         codigoestacao: "58790002",
-        Data_Hora_Medicao: `2026-12-07 15:${minute}:00.0`,
-        Data_Atualizacao: `2026-12-07 15:${minute}:00.0`,
+        Data_Hora_Medicao: `2026-12-07 18:${minute}:00.0`,
+        Data_Atualizacao: `2026-12-07 18:${minute}:00.0`,
         Cota_Adotada: stageCm,
         Cota_Adotada_Status: "0",
       },
@@ -304,7 +304,7 @@ test("runtime cache failure returns an unavailable reading and prevents collecti
   });
 
   const collect = test.mock.fn(async () => {
-    return normalizeAnaSeries(anaPayload("00", "125"), new Date(BASE_TIME), ANA_UNCONFIRMED_OFFSET, "observed");
+    return normalizeAnaSeries(anaPayload("00", "125"), new Date(BASE_TIME), "Z", "observed");
   });
   await assert.rejects(refreshAnaRuntimeCache({ classification: "observed", collect, env, cache, now }),
     /Runtime cache unavailable/);
@@ -323,7 +323,9 @@ test("schedule collector writes 24h TTL, respects Vercel jitter stale window, an
     FLOODSIM_ANA_MODE: "observed",
     FLOODSIM_ANA_RUNTIME_CACHE: "true",
     FLOODSIM_ENABLE_ANA_UPDATER: "true",
-    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+    FLOODSIM_ANA_PILOT_APPROVED: "true",
+    FLOODSIM_PROTECTED_PREVIEW: "true",
+    FLOODSIM_ANA_SOURCE_OFFSET: "Z",
   };
 
   assert.equal((await readAnaRuntimeCache({ env, cache, now })).status, "unavailable");
@@ -337,7 +339,7 @@ test("schedule collector writes 24h TTL, respects Vercel jitter stale window, an
     postgresClient: fakePg.pool,
     collectObserved: async () => {
       if (shouldFail) throw new Error("ANA upstream 503");
-      return normalizeAnaSeries(anaPayload("00", stageCm), new Date(tick), "-03:00", "observed");
+      return normalizeAnaSeries(anaPayload("00", stageCm), new Date(tick), "Z", "observed");
     },
   });
 
@@ -350,7 +352,7 @@ test("schedule collector writes 24h TTL, respects Vercel jitter stale window, an
   tick = BASE_TIME + 20 * 60_000;
   const afterJitter = await handleHydroObservationsRequest(
     new URLSearchParams("provider=ana&station=58790002"),
-    { FLOODSIM_ANA_MODE: "observed" },
+    { FLOODSIM_ANA_MODE: "observed", FLOODSIM_ANA_PILOT_APPROVED: "true" },
     now,
     { postgresClient: fakePg.pool },
   );
@@ -360,7 +362,7 @@ test("schedule collector writes 24h TTL, respects Vercel jitter stale window, an
     snapshot: { sourceOffset: string; rows: AnaStage[] };
   };
   assert.equal(afterJitterBody.classification, "observed");
-  assert.equal(afterJitterBody.snapshot.sourceOffset, "-03:00");
+  assert.equal(afterJitterBody.snapshot.sourceOffset, "Z");
   assert.equal(afterJitterBody.snapshot.rows[0].stageM, 1.25);
 
   // Failure must preserve the last valid persisted snapshot
@@ -368,7 +370,7 @@ test("schedule collector writes 24h TTL, respects Vercel jitter stale window, an
   await assert.rejects(handler(makeScheduleRequest({ "ce-id": "exec-002" })), /ANA upstream 503/);
   const preserved = await handleHydroObservationsRequest(
     new URLSearchParams("provider=ana&station=58790002"),
-    { FLOODSIM_ANA_MODE: "observed" },
+    { FLOODSIM_ANA_MODE: "observed", FLOODSIM_ANA_PILOT_APPROVED: "true" },
     now,
     { postgresClient: fakePg.pool },
   );
@@ -379,7 +381,7 @@ test("schedule collector writes 24h TTL, respects Vercel jitter stale window, an
   tick = BASE_TIME + ANA_STALE_MS + 60_000;
   const stale = await handleHydroObservationsRequest(
     new URLSearchParams("provider=ana&station=58790002"),
-    { FLOODSIM_ANA_MODE: "observed" },
+    { FLOODSIM_ANA_MODE: "observed", FLOODSIM_ANA_PILOT_APPROVED: "true" },
     now,
     { postgresClient: fakePg.pool },
   );
@@ -393,7 +395,7 @@ test("schedule collector writes 24h TTL, respects Vercel jitter stale window, an
   assert.equal(recovered.status, 200);
   const freshAgain = await handleHydroObservationsRequest(
     new URLSearchParams("provider=ana&station=58790002"),
-    { FLOODSIM_ANA_MODE: "observed" },
+    { FLOODSIM_ANA_MODE: "observed", FLOODSIM_ANA_PILOT_APPROVED: "true" },
     now,
     { postgresClient: fakePg.pool },
   );
@@ -406,7 +408,7 @@ test("schedule collector writes 24h TTL, respects Vercel jitter stale window, an
     env,
     cache,
     now,
-    collect: async () => normalizeAnaSeries(anaPayload("00", "0"), new Date(tick), ANA_UNCONFIRMED_OFFSET, "observed"),
+    collect: async () => normalizeAnaSeries(anaPayload("00", "0"), new Date(tick), "Z", "observed"),
   });
   await assert.rejects(
     refreshAnaRuntimeCache({
@@ -414,9 +416,10 @@ test("schedule collector writes 24h TTL, respects Vercel jitter stale window, an
       env,
       cache,
       now,
-      collect: async () => normalizeAnaSeries(anaPayload("00", "900"), new Date(tick), "-03:00", "observed"),
+      collect: async () => ({ ...normalizeAnaSeries(anaPayload("00", "900"), new Date(tick), "Z", "observed"),
+        sourceOffset: ANA_UNCONFIRMED_OFFSET, rows: [] }),
     }),
-    /clock mismatch/,
+    /ANA snapshot rejected/,
   );
   assert.equal((await readAnaRuntimeCache({ env, cache, now })).snapshot?.rows[0].stageM, 0);
 
@@ -436,7 +439,9 @@ test("cold observed schedule invocations reuse sealed session, renew before 60m,
     FLOODSIM_ANA_CACHE_NAMESPACE: "test-session-01",
     FLOODSIM_ANA_MODE: "observed",
     FLOODSIM_ENABLE_ANA_UPDATER: "true",
-    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+    FLOODSIM_ANA_PILOT_APPROVED: "true",
+    FLOODSIM_PROTECTED_PREVIEW: "true",
+    FLOODSIM_ANA_SOURCE_OFFSET: "Z",
     FLOODSIM_ANA_IDENTIFIER: "academic-user",
     FLOODSIM_ANA_PASSWORD: "academic-password",
     FLOODSIM_ANA_SESSION_SECRET: "server-only-session-secret-32bytes",
@@ -520,8 +525,8 @@ test("cold observed schedule invocations reuse sealed session, renew before 60m,
     ),
     /ANA request unsuccessful/,
   );
-  assert.equal(authCalls, 2);
-  assert.equal(dataCalls, 4);
+  assert.equal(authCalls, 3);
+  assert.equal(dataCalls, 5);
 
   // Next invocation after 401 authorizes a clean single renewal
   forceData401 = false;
@@ -533,8 +538,8 @@ test("cold observed schedule invocations reuse sealed session, renew before 60m,
     ),
     "saved",
   );
-  assert.equal(authCalls, 3);
-  assert.equal(dataCalls, 5);
+  assert.equal(authCalls, 4);
+  assert.equal(dataCalls, 6);
 
   // Storage failure must fail closed before calling /OAUth/v1 (no login loop)
   tick = BASE_TIME + 100 * 60_000;
@@ -555,7 +560,7 @@ test("cold observed schedule invocations reuse sealed session, renew before 60m,
     ),
     /Runtime cache unavailable/,
   );
-  assert.equal(authCalls, 3);
+  assert.equal(authCalls, 4);
 
   // A PostgreSQL-only deployment still requires the sealed session before connecting or fetching.
   tick = BASE_TIME + 115 * 60_000;
@@ -575,8 +580,8 @@ test("cold observed schedule invocations reuse sealed session, renew before 60m,
     ),
     /session secret/,
   );
-  assert.equal(authCalls, 3);
-  assert.equal(dataCalls, 5);
+  assert.equal(authCalls, 4);
+  assert.equal(dataCalls, 6);
 });
 
 test("readable cache refusing writes prevents repeated ANA logins, including failure after successful probe, and recovers", async () => {
@@ -616,7 +621,9 @@ test("readable cache refusing writes prevents repeated ANA logins, including fai
     FLOODSIM_ANA_MODE: "observed",
     FLOODSIM_ANA_RUNTIME_CACHE: "true",
     FLOODSIM_ENABLE_ANA_UPDATER: "true",
-    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+    FLOODSIM_ANA_PILOT_APPROVED: "true",
+    FLOODSIM_PROTECTED_PREVIEW: "true",
+    FLOODSIM_ANA_SOURCE_OFFSET: "Z",
     FLOODSIM_ANA_IDENTIFIER: "academic-user",
     FLOODSIM_ANA_PASSWORD: "academic-password",
     FLOODSIM_ANA_SESSION_SECRET: "server-only-session-secret-32bytes",
@@ -749,7 +756,9 @@ test("observed scheduled collection fails closed before egress without PostgreSQ
     FLOODSIM_ANA_MODE: "observed",
     FLOODSIM_ANA_RUNTIME_CACHE: "true",
     FLOODSIM_ENABLE_ANA_UPDATER: "true",
-    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+    FLOODSIM_ANA_PILOT_APPROVED: "true",
+    FLOODSIM_PROTECTED_PREVIEW: "true",
+    FLOODSIM_ANA_SOURCE_OFFSET: "Z",
     FLOODSIM_ANA_IDENTIFIER: "academic-user",
     FLOODSIM_ANA_PASSWORD: "academic-password",
   };
@@ -760,7 +769,7 @@ test("observed scheduled collection fails closed before egress without PostgreSQ
     /FLOODSIM_ANA_SHARED_POSTGRES_URL/,
   );
 
-  // 2. Missing or unconfirmed source offset
+  // 2. Explicitly unconfirmed source offset
   const fakePg = createFakePgPool();
   await assert.rejects(
     runAnaScheduledCollection(metadata, {
@@ -804,7 +813,9 @@ test("concurrent observed schedule invocations enforce mutual exclusion and post
     VERCEL_ENV: "preview",
     FLOODSIM_ANA_MODE: "observed",
     FLOODSIM_ENABLE_ANA_UPDATER: "true",
-    FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+    FLOODSIM_ANA_PILOT_APPROVED: "true",
+    FLOODSIM_PROTECTED_PREVIEW: "true",
+    FLOODSIM_ANA_SOURCE_OFFSET: "Z",
     FLOODSIM_ANA_DAILY_QUERY_CAP: "2",
     FLOODSIM_ANA_IDENTIFIER: "academic-user",
     FLOODSIM_ANA_PASSWORD: "academic-password",
@@ -828,7 +839,7 @@ test("concurrent observed schedule invocations enforce mutual exclusion and post
       postgresClient: fakePg.pool,
       collectObserved: async () => {
         fetchCalls += 1;
-        return normalizeAnaSeries(anaPayload("00", "215"), new Date(BASE_TIME), "-03:00", "observed");
+        return normalizeAnaSeries(anaPayload("00", "215"), new Date(BASE_TIME), "Z", "observed");
       },
     }),
     runAnaScheduledCollection(metadataB, {
@@ -837,7 +848,7 @@ test("concurrent observed schedule invocations enforce mutual exclusion and post
       postgresClient: fakePg.pool,
       collectObserved: async () => {
         fetchCalls += 1;
-        return normalizeAnaSeries(anaPayload("00", "215"), new Date(BASE_TIME), "-03:00", "observed");
+        return normalizeAnaSeries(anaPayload("00", "215"), new Date(BASE_TIME), "Z", "observed");
       },
     }),
   ]);
@@ -849,7 +860,7 @@ test("concurrent observed schedule invocations enforce mutual exclusion and post
   // Simulate post-restart reader: no Runtime Cache, no local snapshot file, fresh env with PostgreSQL opt-in
   const readerRes = await handleHydroObservationsRequest(
     new URLSearchParams("provider=ana&station=58790002&detail=full"),
-    { FLOODSIM_ANA_MODE: "observed" },
+    { FLOODSIM_ANA_MODE: "observed", FLOODSIM_ANA_PILOT_APPROVED: "true" },
     now,
     { postgresClient: fakePg.pool },
   );
@@ -866,7 +877,7 @@ test("concurrent observed schedule invocations enforce mutual exclusion and post
   assert.equal(body.crosswalkValidated, false);
   assert.equal(body.unitOriginal, "cm");
   assert.equal(body.snapshot.stationId, "58790002");
-  assert.equal(body.snapshot.sourceOffset, "-03:00");
+  assert.equal(body.snapshot.sourceOffset, "Z");
   assert.equal(body.snapshot.rows[0].stageM, 2.15);
   assert.ok(body.snapshot.rows[0].measuredAt.endsWith("Z"));
 
@@ -882,6 +893,7 @@ test("concurrent observed schedule invocations enforce mutual exclusion and post
       new URLSearchParams("provider=ana&station=58790002"),
       {
         FLOODSIM_ANA_MODE: "observed",
+        FLOODSIM_ANA_PILOT_APPROVED: "true",
         FLOODSIM_ANA_SCHEDULE_CADENCE_MS: cadenceMs?.toString(),
       },
       now,
@@ -908,7 +920,7 @@ test("concurrent observed schedule invocations enforce mutual exclusion and post
       env: collectorEnv,
       now,
       postgresClient: fakePg.pool,
-      collectObserved: async () => normalizeAnaSeries(anaPayload("00", "215"), new Date(tick), "-03:00", "observed"),
+      collectObserved: async () => normalizeAnaSeries(anaPayload("00", "215"), new Date(tick), "Z", "observed"),
     },
   ), "saved");
   const recentConsultationCadence = ANA_WINDOW_MS;
@@ -921,10 +933,46 @@ test("concurrent observed schedule invocations enforce mutual exclusion and post
   // Unavailable PostgreSQL fails closed (503) without falling back to synthetic
   const brokenRes = await handleHydroObservationsRequest(
     new URLSearchParams("provider=ana&station=58790002"),
-    { FLOODSIM_ANA_MODE: "observed", FLOODSIM_ANA_SHARED_POSTGRES_URL: "postgresql://u:p@127.0.0.1:59999/db?sslmode=require" },
+    { FLOODSIM_ANA_MODE: "observed", FLOODSIM_ANA_PILOT_APPROVED: "true", FLOODSIM_ANA_SHARED_POSTGRES_URL: "postgresql://u:p@127.0.0.1:59999/db?sslmode=require" },
     now,
   );
   assert.equal(brokenRes.status, 503);
   assert.equal((brokenRes.body as { classification: string; status: string }).classification, "observed");
   assert.equal((brokenRes.body as { status: string }).status, "unavailable");
+});
+
+test("scheduled pilot counts every data request and refuses 401 renewal once budget is exhausted", async () => {
+  const env = {
+    VERCEL_PROJECT_ID: "prj_floodsim", VERCEL_ENV: "preview",
+    FLOODSIM_ANA_CACHE_NAMESPACE: "budget-guard",
+    FLOODSIM_ANA_MODE: "observed", FLOODSIM_ENABLE_ANA_UPDATER: "true",
+    FLOODSIM_ANA_PILOT_APPROVED: "true", FLOODSIM_PROTECTED_PREVIEW: "true",
+    FLOODSIM_ANA_IDENTIFIER: "academic-user", FLOODSIM_ANA_PASSWORD: "academic-password",
+    FLOODSIM_ANA_SESSION_SECRET: "server-only-session-secret-32bytes", FLOODSIM_ANA_DAILY_QUERY_CAP: "1",
+  };
+  const metadata = {
+    scheduleId: "sched-cap", executionId: "exec-cap", name: DEFAULT_ANA_SCHEDULE_NAME,
+    namespace: "default", scheduledAt: new Date(BASE_TIME),
+    source: "static" as const, expression: "*/15 * * * *",
+  };
+  const pg = createFakePgPool();
+  const now = () => BASE_TIME;
+  const cache = new FakeRuntimeCache(now);
+  let auth = 0, attempts = 0;
+  const fetcher: typeof fetch = async input => {
+    if (String(input).endsWith("/OAUth/v1")) {
+      auth++;
+      return Response.json({ code: 200, items: { tokenautenticacao: "inert" } });
+    }
+    attempts++;
+    return new Response(null, { status: 401 });
+  };
+  const options = { env, cache, now, fetcher, postgresClient: pg.pool };
+  await assert.rejects(runAnaScheduledCollection(metadata, {
+    ...options, env: { ...env, FLOODSIM_PROTECTED_PREVIEW: "false" },
+  }), /approval/);
+  assert.deepEqual([auth, attempts], [0, 0]);
+  await assert.rejects(runAnaScheduledCollection(metadata, options), /budget exhausted/);
+  await assert.rejects(runAnaScheduledCollection({ ...metadata, executionId: "second" }, options), /budget exhausted/);
+  assert.deepEqual([auth, attempts, pg.getBudgetCount()], [1, 1, 1]);
 });
