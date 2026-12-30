@@ -1,0 +1,167 @@
+.selection {
+  display: grid;
+  gap: 10px;
+  margin: 20px 0 16px;
+  color: var(--navy);
+  font-size: 13px;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.bar > span {
+  font-size: 12px;
+}
+
+.stations {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  gap: 12px;
+}
+
+.station {
+  display: grid;
+  gap: 5px;
+  padding: 16px 18px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--muted);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+.station[aria-pressed="true"] {
+  border-color: var(--blue);
+  background: #f6faff;
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+
+.station:hover {
+  border-color: var(--blue);
+}
+
+.station:focus-visible,
+.explain summary:focus-visible {
+  outline: 3px solid var(--navy);
+  outline-offset: 3px;
+}
+
+.station strong,
+.headline {
+  color: var(--navy);
+}
+
+.name {
+  font-size: 17px;
+}
+
+.headline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  align-items: baseline;
+}
+
+.headline b {
+  font-size: 24px;
+  color: var(--blue);
+}
+
+.note {
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 0;
+  color: #475569;
+}
+
+.station .note {
+  align-self: end;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+  margin-top: 2px;
+}
+
+.panel {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel :global(.river-grid) {
+  grid-template-columns: repeat(auto-fit, minmax(min(142px, 100%), 1fr));
+  font-size: 14px;
+}
+
+.panel :global(.rio-agora-metrics-grid) {
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+}
+
+.panel :global(.rio-agora-custom-form) :is(label, input) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.panel :global(.ana-stage-table) table {
+  table-layout: fixed;
+  font-size: 13px;
+}
+
+.panel :global(.ana-stage-table) th {
+  position: sticky;
+  top: 0;
+  background: white;
+}
+
+.panel :global(.ana-stage-table) th:first-child {
+  width: 39%;
+}
+
+.panel :global(.ana-stage-table) th:nth-child(2) {
+  width: 25%;
+}
+
+.explain {
+  margin: 12px 0 0;
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.explain summary {
+  color: var(--blue);
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.explain p {
+  margin: 6px 0 0;
+}
+
+@media (min-width: 1040px) {
+  .layout:global(.monitoring-layout) {
+    grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .station {
+    padding: 12px;
+  }
+
+  .selection,
+  .stations {
+    gap: 8px;
+  }
+
+  .headline b {
+    font-size: 20px;
+  }
+}

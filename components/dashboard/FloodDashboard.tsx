@@ -23,6 +23,7 @@ import { FloodHistorySection } from "@/components/history/FloodHistorySection";
 import { AnaDemoPanel } from "@/components/history/AnaDemoPanel";
 import { PrivateIneaHistory } from "@/components/history/PrivateIneaHistory";
 import { AnaRiverCard } from "@/components/monitoring/AnaRiverCard";
+import { useHydroMonitoring } from "@/lib/hydro/useHydroMonitoring";
 import {
   formatFloodArea,
   type DerivedFloodAreaResult,
@@ -280,6 +281,9 @@ export function FloodDashboard({
   const [isMethodologyOpen, setIsMethodologyOpen] = useState(false);
   const [isScenarioCollapsed, setIsScenarioCollapsed] = useState(false);
   const [isMapFocus, setIsMapFocus] = useState(false);
+  const monitoring = useHydroMonitoring(
+    activeSection === "monitoramento" || (activeSection === "mapa" && !isMapFocus),
+  );
   const [isFocusScenarioCollapsed, setIsFocusScenarioCollapsed] = useState(true);
   const [isFocusLegendOpen, setIsFocusLegendOpen] = useState(false);
   const mapFocusButtonRef = useRef<HTMLButtonElement>(null);
@@ -1148,7 +1152,7 @@ export function FloodDashboard({
               catalogAreaDivergences={catalogAreaDivergences}
             />
 
-            <AnaRiverCard cardRef={realtimeCardRef} />
+            <AnaRiverCard cardRef={realtimeCardRef} monitoring={monitoring} />
 
             {/* Map Legend & Sources Card */}
             <article className="card">
@@ -1199,7 +1203,7 @@ export function FloodDashboard({
 
         {/* View B: Monitoramento do Rio Pomba */}
         {activeSection === "monitoramento" && (
-          <MonitoringSection onGoToMap={handleGoToMap} />
+          <MonitoringSection onGoToMap={handleGoToMap} monitoring={monitoring} />
         )}
 
         {/* View C: Dados e fontes */}

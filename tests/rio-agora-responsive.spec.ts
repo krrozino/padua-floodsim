@@ -8,12 +8,16 @@ const VIEWPORTS = [
   { name: "mobile-390x844", width: 390, height: 844 },
   { name: "landscape-844x390", width: 844, height: 390 },
   { name: "tablet-768x1024", width: 768, height: 1024 },
+  { name: "landscape-1024x450", width: 1024, height: 450 },
+  { name: "desktop-1024x768", width: 1024, height: 768 },
+  { name: "desktop-1280x720", width: 1280, height: 720 },
   { name: "desktop-1440x900", width: 1440, height: 900 },
 ] as const;
 
 const FIXED_NOW = new Date("2026-12-07T18:00:00.000Z");
 
 async function setupOfflineRoutes(page: Page): Promise<string[]> {
+  await page.clock.setFixedTime(FIXED_NOW);
   const disallowedExternalUrls: string[] = [];
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
@@ -96,6 +100,17 @@ for (const vp of VIEWPORTS) {
     );
     expect(monitoringOverflow, `Overflow horizontal em Monitoramento em ${vp.name}`).toBe(true);
 
+    const clipped = await page.locator(
+      '#monitoring-section-card, #monitoring-section-card .river-grid, #monitoring-section-card .rio-agora-chart-panel, [aria-label="Estação em análise"] button',
+    ).evaluateAll(elements => elements.filter(el => el.scrollWidth > el.clientWidth + 1)
+      .map(el => el.className));
+    expect(clipped, `Conteúdo cortado em ${vp.name}`).toEqual([]);
+    if ([390, 1440].includes(vp.width)) {
+      await page.screenshot({ path: test.info().outputPath("monitoramento-" + vp.width + ".png") });
+      await monitoringCard.locator(".rio-agora-chart-panel").screenshot({
+        path: test.info().outputPath("hidrograma-" + vp.width + ".png"),
+      });
+    }
     expect(disallowedExternalUrls).toEqual([]);
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);

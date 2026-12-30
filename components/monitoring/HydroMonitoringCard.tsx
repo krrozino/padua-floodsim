@@ -1,310 +1,137 @@
 "use client";
 
-import type { RefObject } from "react";
 import {
-  INEA_PADUA_PUBLIC_PAGE_URL,
-  INEA_PADUA_STATION_ID,
-} from "@/lib/hydro/ineaParser";
-import {
-  useHydroMonitoring,
-  type HydroMonitoringState,
-  type HydroViewState,
-} from "@/lib/hydro/useHydroMonitoring";
+  ANA_ATTRIBUTION,
+  ANA_DISPLAY_ZONE,
+  ANA_STATION_ID,
+  ANA_STATION_NAME,
+  ANA_UNCONFIRMED_OFFSET,
+} from "@/lib/hydro/anaContract";
+import { DIRECTION_LABELS } from "@/lib/hydro/monitoringState";
+import { computeLiveMetrics } from "@/lib/hydro/liveMetrics";
+import { HYDRO_STATIONS } from "@/lib/hydro/stations";
+import type { HydroMonitoringState } from "@/lib/hydro/useHydroMonitoring";
+import styles from "./RioAgora.module.css";
 
-export interface HydroMonitoringCardProps {
-  readonly cardRef?: RefObject<HTMLElement | null>;
-  readonly monitoring?: HydroMonitoringState;
-  readonly id?: string;
-}
-
-const BRT_DATE_FORMATTER = new Intl.DateTimeFormat("pt-BR", {
-  timeZone: "America/Sao_Paulo",
-  day: "2-digit",
-  month: "2-digit",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
+const inea = HYDRO_STATIONS.find(station => station.id === "inea-213042120");
+const clock = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: ANA_DISPLAY_ZONE,
+  day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+const level = new Intl.NumberFormat("pt-BR", {
+  minimumFractionDigits: 2, maximumFractionDigits: 4,
+});
+const variation = new Intl.NumberFormat("pt-BR", {
+  maximumFractionDigits: 2, signDisplay: "exceptZero",
 });
 
-function formatBrazilDateTime(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "—";
-  return `${BRT_DATE_FORMATTER.format(new Date(ms)).replace(",", " às")} (BRT)`;
+function shortDate(iso?: string | null) {
+  return iso ? clock.format(new Date(iso)) : "—";
 }
 
-function formatMetersFromCm(valueCm: number): string {
-  return (valueCm / 100).toFixed(2).replace(".", ",");
-}
-
-function formatRainMm(valueMm: number): string {
-  return `${valueMm.toFixed(1).replace(".", ",")} mm`;
-}
-
-function statusLabel(state: HydroViewState): string {
-  switch (state) {
-    case "loading":
-      return "Consultando...";
-    case "fresh":
-      return "Atualizado";
-    case "stale":
-      return "Desatualizado";
-    case "unavailable":
-      return "Indisponível";
-    case "invalid":
-      return "Dado inválido";
-  }
-}
-
-function HydroMonitoringCardView({
-  cardRef,
+export function StationSelector({
   monitoring,
-  id = "realtime-card",
-}: Readonly<{
-  cardRef?: RefObject<HTMLElement | null>;
+  selected,
+  onSelect,
+}: {
   monitoring: HydroMonitoringState;
-  id?: string;
-}>) {
-  const {
-    viewState,
-    data,
-    effectiveAgeMinutes,
-    isRefreshing,
-    refreshNow,
-  } = monitoring;
-
-  const hasValidStage =
-    (viewState === "fresh" || viewState === "stale") &&
-    data?.latestStage !== null &&
-    data?.latestStage !== undefined &&
-    data.latestStage.stageCm !== null;
-
-  const stageCm = hasValidStage ? data.latestStage!.stageCm! : null;
-  const trend = hasValidStage ? data.recentTrend : null;
-  const availableRain = hasValidStage
-    ? data.rainfall.filter((item) => item.rainMm !== null)
-    : [];
-
-  const stationName = data?.station.stationName ?? "Santo Antônio de Pádua";
-  const stationCode = data?.station.stationId ?? INEA_PADUA_STATION_ID;
-  const publicPageUrl =
-    data?.station.publicPageUrl ?? INEA_PADUA_PUBLIC_PAGE_URL;
-
-  const attentionCm = data?.station.gaugeReference.attentionStageCm ?? 400;
-  const overflowCm = data?.station.gaugeReference.overflowStageCm ?? 500;
-
-  let trendText = "Não calculável";
-  let trendSubtext = "sem par válido na última hora";
-  let trendClassName = "";
-
-  if (viewState === "loading") {
-    trendText = "Consultando...";
-    trendSubtext = "aguardando leitura recente";
-  } else if (viewState === "unavailable" || viewState === "invalid") {
-    trendText = "Indisponível";
-    trendSubtext = "sem leitura válida";
-  } else if (trend) {
-    const absMeters = formatMetersFromCm(Math.abs(trend.deltaCm));
-    if (trend.direction === "rising") {
-      trendText = "Subindo ↗";
-      trendSubtext = `+${absMeters} m em ${trend.windowMinutes} min`;
-      trendClassName = "warning";
-    } else if (trend.direction === "falling") {
-      trendText = "Descendo ↘";
-      trendSubtext = `-${absMeters} m em ${trend.windowMinutes} min`;
-      trendClassName = "hydro-trend-falling";
-    } else {
-      const sign = trend.deltaCm >= 0 ? "+" : "-";
-      trendText = "Estável →";
-      trendSubtext = `${sign}${absMeters} m em ${trend.windowMinutes} min`;
-    }
-  }
-
-  const alertMessage =
-    viewState === "stale"
-      ? "A última medição recebida tem mais de 45 minutos. Consulte também a página oficial do INEA."
-      : viewState === "invalid"
-        ? "Não foi possível validar a resposta recebida da fonte. Consulte o monitoramento oficial do INEA."
-        : "Consulta automática indisponível no momento. Consulte o monitoramento oficial do INEA.";
+  selected: "ana" | "inea";
+  onSelect: (station: "ana" | "inea") => void;
+}) {
+  const { reading, problem, checkedAt } = monitoring;
+  const snapshot = reading?.snapshot;
+  const latest = snapshot?.rows.find(row => row.stageM !== null && !row.conflict);
+  const synthetic = reading?.classification === "synthetic";
+  const unknownTime = snapshot?.sourceOffset === ANA_UNCONFIRMED_OFFSET;
+  const metrics = computeLiveMetrics(snapshot ?? null);
+  const delta = metrics.deltasCm["1h"];
+  const status = reading?.status === "stale" ? "Desatualizado"
+    : problem === "disabled" ? "Acesso desativado"
+    : problem === "invalid" ? "Resposta inválida"
+    : problem === "empty" ? "Sem dados no período"
+    : problem === "unavailable" ? "Indisponível"
+    : !snapshot ? "Consultando…"
+    : unknownTime ? "Consulta recente" : "Atualizado";
 
   return (
-    <article
-      ref={cardRef}
-      id={id}
-      tabIndex={-1}
-      className="card realtime"
-      data-classification="observed"
-      aria-labelledby={`${id}-title`}
-    >
-      <div className="card-heading hydro-heading">
-        <div>
-          <strong id={`${id}-title`}>Monitoramento do Rio Pomba</strong>
-          <div className="hydro-tag-row">
-            <span
-              className="data-origin-badge observed"
-              data-classification="observed"
-            >
-              Dado observado · INEA
-            </span>
-            <span
-              className={`hydro-status-pill ${viewState}`}
-              role="status"
-              aria-live="polite"
-            >
-              <i aria-hidden="true" /> {statusLabel(viewState)}
-            </span>
-          </div>
-        </div>
+    <div className={styles.selection}>
+      <div className={styles.bar}>
+        <strong>Selecione uma estação para análise</strong>
+        <span>Última verificação do aplicativo · {shortDate(checkedAt)}</span>
       </div>
-
-      <h2 className="hydro-station-title">
-        Estação {stationName}
-      </h2>
-      <p className="hydro-station-meta">
-        INEA — Alerta de Cheias · Cód. {stationCode} (ANA FLU 58774000)
-      </p>
-
-      <div className="river-grid">
-        <div>
-          <span>Nível do rio</span>
-          {viewState === "loading" ? (
-            <strong className="hydro-value-muted">Consultando...</strong>
-          ) : stageCm !== null ? (
-            <>
-              <b>{formatMetersFromCm(stageCm)} m</b>
-              <em className="hydro-cell-sub">{stageCm} cm na régua INEA</em>
-            </>
-          ) : (
-            <strong className="hydro-value-unavailable">Indisponível</strong>
-          )}
-        </div>
-
-        <div>
-          <span>Tendência observada</span>
-          <strong className={trendClassName}>{trendText}</strong>
-          <em className="hydro-cell-sub">{trendSubtext}</em>
-        </div>
-
-        <div>
-          <span>Horário da medição</span>
-          <strong className="hydro-time-val">
-            <time dateTime={data?.measuredAt ?? undefined}>
-              {formatBrazilDateTime(data?.measuredAt)}
-            </time>
-          </strong>
-          <em className="hydro-cell-sub">
-            {effectiveAgeMinutes !== null
-              ? `há ${effectiveAgeMinutes} min · leituras a cada 15 min`
-              : "horário de Brasília"}
-          </em>
-        </div>
-
-        <div>
-          <span>Última consulta</span>
-          <strong className="hydro-time-val">
-            <time dateTime={data?.retrievedAt ?? undefined}>
-              {formatBrazilDateTime(data?.retrievedAt)}
-            </time>
-          </strong>
-          <em className="hydro-cell-sub">
-            verificação automática a cada 5 min
-          </em>
-        </div>
-      </div>
-
-      {availableRain.length > 0 && (
-        <div className="hydro-rain-box" aria-label="Chuva acumulada observada">
-          <span className="hydro-rain-title">
-            Chuva acumulada (estação {stationCode})
-          </span>
-          <div className="hydro-rain-grid">
-            {availableRain.map((rain) => (
-              <div key={rain.window} className="hydro-rain-chip">
-                <span>{rain.label}</span>
-                <strong>{formatRainMm(rain.rainMm!)}</strong>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {(viewState === "stale" ||
-        viewState === "unavailable" ||
-        viewState === "invalid") && (
-        <p className={`hydro-condition-alert ${viewState}`} role="status">
-          {alertMessage}
-        </p>
-      )}
-
-      <p className="hydro-gauge-ref">
-        Cotas de referência na régua INEA: atenção {formatMetersFromCm(attentionCm)} m ·
-        transbordo {formatMetersFromCm(overflowCm)} m (zero da régua e datum
-        vertical ainda não confirmados).
-      </p>
-
-      <div className="hydro-actions">
+      <div className={styles.stations} role="group" aria-label="Estação em análise">
         <button
           type="button"
-          className="hydro-refresh-btn"
-          onClick={refreshNow}
-          disabled={isRefreshing}
-          title="Consultar novamente o monitoramento do INEA"
+          className={styles.station}
+          aria-pressed={selected === "ana"}
+          aria-controls="monitoring-section-card"
+          onClick={() => onSelect("ana")}
         >
-          {isRefreshing ? "Atualizando..." : "Atualizar leitura"}
+          <span className={styles.bar}>
+            <strong>ANA · {ANA_STATION_ID}</strong>
+            <span className={`hydro-status-pill ${reading?.status ?? ""}`}>
+              {synthetic && "Demonstração sintética · "}{status}
+            </span>
+          </span>
+          <strong className={styles.name}>{ANA_STATION_NAME}</strong>
+          <span className={styles.headline}>
+            <b>{latest?.stageM != null ? `${level.format(latest.stageM)} m` : "—"}</b>
+            <span>
+              {DIRECTION_LABELS[metrics.direction]}
+              {delta !== null && ` · ${variation.format(delta)} cm em 1 h`}
+            </span>
+          </span>
+          <span>{synthetic ? "Medição simulada" : "Medição"} · {unknownTime
+            ? latest?.measuredAt.replace("T", " ").slice(0, 16) + " (fonte)"
+            : shortDate(latest?.measuredAt)}</span>
+          <span>{synthetic ? "Geração" : "Consulta à fonte"} · {shortDate(snapshot?.retrievedAt)}</span>
+          <span className={styles.note}>{ANA_ATTRIBUTION}</span>
         </button>
-        <a
-          className="source-link"
-          href={publicPageUrl}
-          target="_blank"
-          rel="noreferrer"
+        <button
+          type="button"
+          className={styles.station}
+          aria-pressed={selected === "inea"}
+          aria-controls="monitoring-section-card"
+          onClick={() => onSelect("inea")}
         >
-          Monitoramento oficial INEA ({stationCode}) ↗
-        </a>
+          <span className={styles.bar}>
+            <strong>INEA · 213042120</strong>
+            <span className="hydro-status-pill">Aguardando autorização</span>
+          </span>
+          <strong className={styles.name}>Santo Antônio de Pádua</strong>
+          <span className={styles.headline}><b>—</b><span>Sem leitura disponível</span></span>
+          <span>Coleta automática desativada. Sem medição ou consulta recente no FloodSim.</span>
+          <span>Variação e tendência indisponíveis.</span>
+          <span className={styles.note}>INEA · Sistema de Alerta de Cheias</span>
+        </button>
       </div>
-
-      <small>
-        <strong>Separação das referências:</strong> esta medição é feita na
-        estação do INEA (~6 km a montante do centro) e não altera
-        automaticamente o cenário exibido no mapa (baseado na estação SGB/ANA
-        58790002), pois o zero da régua e o datum do INEA ainda não foram
-        identificados e a equivalência entre as referências não foi
-        estabelecida.
-      </small>
-    </article>
+      <p className={styles.note}>
+        Cada estação usa sua própria régua. A equivalência entre as cotas não foi validada.
+        As leituras não alteram os cenários SGB.
+      </p>
+    </div>
   );
 }
 
-export function HydroMonitoringCard({
-  cardRef,
-  monitoring,
-  id,
-}: Readonly<HydroMonitoringCardProps>) {
-  if (monitoring) {
-    return (
-      <HydroMonitoringCardView
-        cardRef={cardRef}
-        monitoring={monitoring}
-        id={id}
-      />
-    );
-  }
-  return <StandaloneHydroMonitoringCard cardRef={cardRef} id={id} />;
-}
-
-function StandaloneHydroMonitoringCard({
-  cardRef,
-  id,
-}: Readonly<{
-  cardRef?: RefObject<HTMLElement | null>;
-  id?: string;
-}>) {
-  const monitoring = useHydroMonitoring();
+/** The archive and the telemetry feed have separate disclosure rights. */
+export function HydroMonitoringCard() {
   return (
-    <HydroMonitoringCardView
-      cardRef={cardRef}
-      monitoring={monitoring}
-      id={id}
-    />
+    <article id="monitoring-section-card" className="card realtime" aria-labelledby="inea-title">
+      <div className="card-heading"><strong>Rio Agora · INEA 213042120</strong></div>
+      <h2 id="inea-title">Santo Antônio de Pádua</h2>
+      <p className="section-lead">
+        Aguardando autorização para coleta recorrente e exibição das medições.
+        O acervo de pesquisa tem condições de uso próprias.
+      </p>
+      <p className="section-lead">
+        Sem série autorizada para calcular cobertura, pico, variação, tendência ou chuva.
+        O zero desta régua e sua relação com as outras estações permanecem em estudo.
+      </p>
+      {inea?.officialUrl && (
+        <a className="source-link" href={inea.officialUrl} target="_blank" rel="noreferrer">
+          Consultar a estação no portal do INEA ↗
+        </a>
+      )}
+    </article>
   );
 }

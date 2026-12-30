@@ -1,3 +1,6 @@
+"use client";
+
+import { useHydroMonitoring } from "@/lib/hydro/useHydroMonitoring";
 import { FloodHistorySection } from "@/components/history/FloodHistorySection";
 import { HistoricalHydrographViewer } from "@/components/history/HistoricalHydrographViewer";
 import { AnaRiverCard } from "@/components/monitoring/AnaRiverCard";
@@ -33,6 +36,7 @@ const fictitiousHistory: PublicHistory = {
 };
 
 export default function AcademicTest() {
+  const monitoring = useHydroMonitoring(true);
   const snapshot = createAnaSyntheticSnapshot(new Date("2000-02-04T03:00:00Z"));
   const hydrograph = prepareSyntheticAnaHydrograph(snapshot.rows.map(({ measuredAt, stageM }) => ({
     timestampUtc: measuredAt,
@@ -62,7 +66,7 @@ export default function AcademicTest() {
         } />
       </div>
       <section id="rio-agora" className="content-container" aria-label="Rio Agora sintético">
-        <AnaRiverCard showMapContext={false} />
+        <AnaRiverCard monitoring={monitoring} showMapContext={false} />
       </section>
     </main>
   );

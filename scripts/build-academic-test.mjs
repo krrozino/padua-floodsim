@@ -33,6 +33,14 @@ const shared = [
   "lib/hydro/anaSynthetic.ts",
   "lib/hydro/temporalContract.ts",
   "lib/hydro/windowMetrics.ts",
+  "lib/hydro/anaArchive.ts",
+  "lib/hydro/seriesContract.ts",
+  "lib/hydro/liveMetrics.ts",
+  "lib/hydro/monitoringState.ts",
+  "lib/hydro/useHydroMonitoring.ts",
+  "components/monitoring/RioAgora.module.css",
+  "lib/history/historicalSeries.ts",
+  "components/history/HistoricalSeriesPanel.tsx",
   "tests/fixtures/hydro/ana-58790002-synthetic.json",
 ];
 const entries = [

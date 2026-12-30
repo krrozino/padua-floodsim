@@ -13,6 +13,7 @@ function synthetic(status: AnaReading["status"], stageM = 0): AnaReading {
       classification: "synthetic",
       stationId: ANA_STATION_ID,
       sourceOffset: "-03:00",
+      cadenceMs: 900_000,
       retrievedAt,
       rows: [
         { measuredAt, updatedAt: null, stageM },
@@ -91,8 +92,10 @@ test("Rio Agora reconsulta e recupera após snapshot inválido ou indisponível"
   await expect(card.getByRole("status")).toHaveText("Atualizado");
   await expect(card).toContainText("1,25 m");
   await page.clock.fastForward(ANA_POLL_MS + 1_000);
-  await expect(card.getByRole("status")).toHaveText("Indisponível");
-  await expect(table).toHaveCount(0);
+  await expect(card.getByRole("status")).toHaveText("Desatualizado");
+  await expect(card).toContainText("Última cópia válida, desatualizada");
+  await expect(card).toContainText("1,25 m");
+  await expect(table).toBeVisible();
   await page.clock.fastForward(ANA_POLL_MS + 1_000);
   await expect(card.getByRole("status")).toHaveText("Atualizado");
   await expect(card).toContainText("1,50 m");
@@ -129,6 +132,7 @@ test("Rio Agora separa consulta recente da idade da medição com fuso desconhec
 
 test("leitura ANA e mapa SGB são independentes, inclusive em tela estreita", async ({ page }) => {
   await stubExternalMap(page);
+  await page.clock.setFixedTime(new Date(retrievedAt));
   await page.route(`**${endpoint}`, (route) => route.fulfill({ json: synthetic("fresh", 5.2) }));
   await page.goto("/", { waitUntil: "domcontentloaded" });
   const card = page.locator("#realtime-card");
@@ -186,7 +190,8 @@ test("leitores não aceitam refresh ou estação alheia e ficam indisponíveis p
   expect(legacy.status()).toBe(503);
   expect(legacy.headers()["cache-control"]).toBe("no-store");
   expect(await legacy.json()).toMatchObject({
-    status: "unavailable", latestStage: null, message: expect.stringMatching(/homologação/i),
+    status: "unavailable", latestStage: null, error: "live_inea_disabled",
+    retrievedAt: null, timezoneConfirmed: false, crosswalkValidated: false,
   });
   expect((await request.get(endpoint + "&demo=1")).status()).toBe(400);
   const ana = await request.get(endpoint);
@@ -276,6 +281,9 @@ test("Rio Agora exibe conversão, indicadores verificáveis, lacunas sem interpo
   await expect(chart.locator("[data-reference-line='attention']")).toBeVisible();
   await expect(chart.locator("[data-reference-line='alert']")).toBeVisible();
   await expect(chart.locator("[data-reference-line='flood']")).toBeVisible();
+  await expect(chart).toContainText("Referências documentais do SGB em 2024");
+  await expect(chart.locator("svg [data-reference-line]")).toHaveCount(0);
+  await expect(chart.locator("[data-chart-peak]")).toHaveAttribute("data-chart-peak", iso(75 + 29 / 60));
   await expect(chart).not.toContainText("4,00 m");
   await expect(chart).not.toContainText("5,00 m");
 
@@ -360,4 +368,63 @@ test("Rio Agora não faz fallback para 24h em falha de janela histórica e envia
   const params = new URLSearchParams(customQuery);
   expect(params.get("from")).toBe("2026-11-24T12:00:00.000Z");
   expect(params.get("to")).toBe("2026-11-25T15:00:00.000Z");
+});
+
+test("Monitoramento usa uma leitura por ciclo e separa INEA mesmo após falha e revogação", async ({ page }) => {
+  await page.clock.install({ time: new Date(retrievedAt) });
+  await stubExternalMap(page);
+  let polls = 0;
+  const queries: string[] = [];
+  await page.route("**/api/hydro/observations*", route => {
+    queries.push(new URL(route.request().url()).search);
+    polls++;
+    if (polls === 2) return route.fulfill({ status: 503, json: synthetic("unavailable") });
+    if (polls === 3) return route.fulfill({ status: 403, json: {} });
+    return route.fulfill({ status: 200, json: synthetic("fresh", 1.25) });
+  });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("#realtime-card")).toContainText("1,25 m");
+  await page.getByRole("link", { name: "Monitoramento", exact: true }).click();
+  const card = page.locator("#monitoring-section-card");
+  const providers = page.getByRole("group", { name: "Estação em análise" });
+  await expect(card.getByRole("table")).toBeVisible();
+  await expect(providers).toContainText("Demonstração sintética");
+  await providers.getByRole("button", { name: /INEA · 213042120/ }).click();
+  await expect(card).toContainText("Aguardando autorização");
+  await expect(card).not.toContainText("1,25 m");
+  await expect(card.getByRole("link")).toHaveAttribute("href", /alertadecheias\.inea\.rj\.gov\.br/);
+  await providers.getByRole("button", { name: /ANA · 58790002/ }).click();
+  await expect(card).toContainText("1,25 m");
+  expect(polls).toBe(1);
+  await page.clock.fastForward(ANA_POLL_MS + 1_000);
+  await expect(card).toContainText("Última cópia válida, desatualizada");
+  await expect(card).toContainText("1,25 m");
+  await page.clock.fastForward(ANA_POLL_MS + 1_000);
+  await expect(card).toContainText("Acesso desativado");
+  await expect(card).not.toContainText("1,25 m");
+  await expect(providers).not.toContainText("1,25 m");
+  expect(queries).toEqual(Array(3).fill(endpoint.slice(endpoint.indexOf("?"))));
+});
+
+test("a aba oculta pausa o monitoramento e retoma somente uma consulta vencida", async ({ page }) => {
+  await page.clock.install({ time: new Date(retrievedAt) });
+  await stubExternalMap(page);
+  let polls = 0;
+  await page.route(`**${endpoint}`, route => route.fulfill({ json: synthetic("fresh", ++polls) }));
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  const card = page.locator("#realtime-card");
+  await expect(card).toContainText("1,00 m");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.fastForward(ANA_POLL_MS * 3);
+  expect(polls).toBe(1);
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(card).toContainText("2,00 m");
+  expect(polls).toBe(2);
 });

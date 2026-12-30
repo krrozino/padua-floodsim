@@ -3,6 +3,7 @@ import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
+import { pilotNodeArgs } from "./fixtures/hydro/pilotEnvironment";
 import { ANA_POLL_MS, ANA_WINDOW_MS, isAnaReading } from "../lib/hydro/anaContract";
 import { createAnaSyntheticSnapshot } from "../lib/hydro/anaSynthetic";
 
@@ -32,7 +33,7 @@ test("Rio Agora reads a private file and polls independently of the synthetic wr
     const previous = JSON.stringify(stale);
     await writeFile(path, previous);
     const update = (...args: string[]) => exec(process.execPath, [
-      "scripts/run-ana-snapshot.ts", "--synthetic", "--once", ...args,
+      ...pilotNodeArgs(dirname(path)), "scripts/run-ana-snapshot.ts", "--synthetic", "--once", ...args,
     ]);
     await expect(update("--failure")).rejects.toMatchObject({ code: 1 });
     expect(await readFile(path, "utf8")).toBe(previous);
