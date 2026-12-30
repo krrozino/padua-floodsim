@@ -98,6 +98,24 @@ Os dados volumosos da execução original do `EXP-2026-001` (~`554,67 MB`) perma
    python -m scripts.research.hydrology.pipeline --mode offline --verify-manifest
    ```
 
+### Seleção local de telemetria ANA SOAP e planejamento de lacunas
+
+Execute a partir do checkout do código. O argumento `--repo-root` aponta para a raiz da cópia privada que contém `data/`. Confira primeiro o manifesto sem executar a etapa de aquisição ou sobrescrever a cópia.
+
+```powershell
+python -B -m scripts.research.hydrology.pipeline --repo-root .worktrees/historical-hydro --verify-only
+python -B -m scripts.research.hydrology.archive_selection --repo-root .worktrees/historical-hydro --station 58790002 --variable stage_cm --start 2020-01-01T03:00:00Z --end 2026-11-25T03:00:00Z --as-of 2026-12-26T00:00:00Z --plan-backfill
+python -B -m unittest discover -s tests/research -p test_archive_selection.py -v
+```
+
+O comando imprime apenas o manifesto da seleção e o plano opcional. As amostras ficam em memória para pesquisa local via `select_dataset(root, Query(...)).samples`. O manifesto inclui hashes SHA-256 do manifesto original, do CSV, do seletor e das amostras ordenadas em JSON canônico com LF. O seletor confere também os XML da estação, unidades, classificação, identidade da origem, revisão do parser e contagem de linhas. Não envia dados nem gera arquivos no acervo.
+
+- Escopo restrito aos CSVs normalizados `ANA_RHN_SOAP` de `58790002`, `58788600` ou `58770000`, uma variável por vez (`stage_cm`, `rainfall_mm` ou `discharge_m3s`). Mantém a interpretação UTC já existente nesse acervo. A confirmação sobre o HidroWebService não reinterpreta esta família. Não soma janelas de chuva nem estima vazão.
+- Janela UTC `[start,end)`, alinhada à grade nominal da estação. O corte `--as-of` deve cobrir a janela **e a geração do arquivo**, incluindo as revisões da série. A rotina rejeita uso anterior à disponibilidade comprovada. Um recorte retrospectivo não comprova quais dados estavam disponíveis a cada emissão de previsão.
+- `soap-selection-v1` preserva zero, extremos marcados, revisões resolvidas, duplicatas colapsadas e registros reordenados. Exclui da seleção valores ausentes, não finitos, fora da grade, posteriores à coleta e registros com outras marcas, inclusive conflitos e suspeita de sinal travado. O original permanece íntegro. Cobertura é a fração de posições nominais aceitas. As lacunas incluem as bordas e não são interpoladas.
+- Só para `58790002`, `--plan-backfill` propõe janelas UTC de até 24 h **fora dos períodos de consulta já arquivados**, tomando as datas inclusivas dos XML como dias civis de São Paulo. A ausência de uma amostra dentro de um arquivo verificado não autoriza nova consulta. Para priorizar um evento, delimite seu recorte com `--start` e `--end`.
+- Para retomar, use `--checkpoint caminho-privado.json` com o objeto `plan` da saída anterior. Preserve `plan_id` e registre em `status_by_id` apenas os identificadores com resultado comprovado. `complete` e `empty` saem da fila. `failed` permanece pendente. O planejador não acessa a rede nem reserva orçamento. Uma futura execução exige autorização, endpoint validado para o período e reserva prévia no coletor compartilhado.
+
 ### Procedimento de backup verificável (condicionado às permissões de armazenamento)
 
 - **Pré-condição legal/governança:** confirmar se as permissões de armazenamento e eventual cópia em nuvem/mídia externa são compatíveis com os termos de cada fonte (especialmente o snapshot INEA `213042120`, cujo armazenamento/redistribuição permanece pendente de confirmação formal).
