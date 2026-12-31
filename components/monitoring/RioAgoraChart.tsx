@@ -1,8 +1,11 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import styles from "./RioAgora.module.css";
 import {
+  ANA_ATTRIBUTION,
   ANA_DISPLAY_ZONE,
+  ANA_STATION_NAME,
   type AnaStage,
   type AnaTimestampConflict,
 } from "@/lib/hydro/anaContract";
@@ -12,6 +15,7 @@ import {
   getRioAgoraReferenceLines,
   type RioAgoraChartPoint,
   type RioAgoraRangeKey,
+  type WindowExtremum,
 } from "@/lib/hydro/windowMetrics";
 
 const brtDateTime = new Intl.DateTimeFormat("pt-BR", {
@@ -22,6 +26,17 @@ const brtDateTime = new Intl.DateTimeFormat("pt-BR", {
   minute: "2-digit",
   hourCycle: "h23",
 });
+
+const utcDateTime = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
+
+const gapLabels = {
+  cadence_gap: "intervalo sem amostra",
+  missing_value: "cota ausente",
+  conflict: "revisões conflitantes",
+};
 
 const brtShortTime = new Intl.DateTimeFormat("pt-BR", {
   timeZone: ANA_DISPLAY_ZONE,
@@ -96,6 +111,8 @@ function parseUtcDateTimeInput(value: string): number {
 
 export function RioAgoraChart({
   rows,
+  peak,
+  synthetic,
   stationId,
   source,
   unconfirmedClock,
@@ -108,6 +125,8 @@ export function RioAgoraChart({
   rangeError = null,
 }: {
   rows: readonly AnaStage[];
+  peak: WindowExtremum | null;
+  synthetic: boolean;
   stationId: string;
   source: string;
   unconfirmedClock: boolean;
@@ -123,6 +142,16 @@ export function RioAgoraChart({
   isLoadingRange?: boolean;
   rangeError?: string | null;
 }) {
+  const panel = useRef<HTMLElement>(null);
+  const [width, setWidth] = useState(640);
+  useEffect(() => {
+    if (!panel.current) return;
+    const observer = new ResizeObserver(([entry]) => {
+      setWidth(Math.max(230, Math.round(entry.contentRect.width - 10)));
+    });
+    observer.observe(panel.current);
+    return () => observer.disconnect();
+  }, []);
   const clipId = useId().replace(/:/g, "");
   const availableSet = useMemo(
     () => new Set(availableRanges),
@@ -177,30 +206,11 @@ export function RioAgoraChart({
     [model.points, viewStartMs, viewEndMs],
   );
 
-  const activePoint: RioAgoraChartPoint | null = useMemo(() => {
-    if (model.points.length === 0) return null;
-    if (
-      activeIndex !== null &&
-      activeIndex >= 0 &&
-      activeIndex < model.points.length
-    ) {
-      return model.points[activeIndex];
-    }
-    return visiblePoints[visiblePoints.length - 1] ?? model.points[model.points.length - 1];
-  }, [activeIndex, model.points, visiblePoints]);
+  const activePoint: RioAgoraChartPoint | null =
+    visiblePoints.find(point => point.index === activeIndex) ?? visiblePoints.at(-1) ?? null;
+  const rovedIndex = activePoint?.index ?? -1;
+  const peakPoint = visiblePoints.find(point => point.measuredAt === peak?.measuredAt);
 
-  const rovedIndex = useMemo(() => {
-    if (visiblePoints.length === 0) return -1;
-    if (
-      activePoint &&
-      visiblePoints.some((pt) => pt.index === activePoint.index)
-    ) {
-      return activePoint.index;
-    }
-    return visiblePoints[visiblePoints.length - 1].index;
-  }, [visiblePoints, activePoint]);
-
-  const width = 640;
   const height = 228;
   const padLeft = 52;
   const padRight = 16;
@@ -209,45 +219,26 @@ export function RioAgoraChart({
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
-  const refMax =
-    referenceLines.length > 0
-      ? Math.max(...referenceLines.map((line) => line.stageM))
-      : 0;
-  const rawMinY =
-    model.points.length > 0
-      ? Math.max(0, Math.floor((model.minStageM - 0.1) * 10) / 10)
-      : 0;
-  const rawMaxY =
-    model.points.length > 0
-      ? Math.ceil(Math.max(model.maxStageM + 0.15, refMax + 0.12) * 10) / 10
-      : Math.max(3.2, refMax + 0.12);
-  const spanY = Math.max(rawMaxY - rawMinY, 0.5);
+  // Historical thresholds belong in the documentary legend, outside the
+  // measured series. A shared vertical reference has not been established.
+  const paddedMin = Math.floor((model.minStageM - 0.05) * 10) / 10;
+  const rawMinY = model.minStageM >= 0 ? Math.max(0, paddedMin) : paddedMin;
+  const rawMaxY = Math.ceil((model.maxStageM + 0.05) * 10) / 10;
+  const spanY = Math.max(rawMaxY - rawMinY, 0.2);
 
   const toX = (ms: number) =>
     padLeft + ((ms - viewStartMs) / Math.max(viewEndMs - viewStartMs, 1)) * plotW;
   const toY = (m: number) =>
     padTop + plotH - ((m - rawMinY) / spanY) * plotH;
 
-  const yTicks = useMemo(() => {
-    const step = spanY > 2.5 ? 0.8 : spanY > 1.2 ? 0.5 : 0.25;
-    const ticks: number[] = [];
-    for (
-      let v = Math.ceil(rawMinY / step) * step;
-      v <= rawMaxY + 0.001;
-      v += step
-    ) {
-      ticks.push(Math.round(v * 100) / 100);
-    }
-    return ticks;
-  }, [rawMinY, rawMaxY, spanY]);
-
+  const yTicks = Array.from({ length: 5 }, (_, idx) => rawMinY + spanY * idx / 4);
   const xTicks = useMemo(() => {
-    const count = 4;
+    const count = width < 390 ? 2 : 4;
     return Array.from({ length: count + 1 }, (_, idx) => {
       const ratio = idx / count;
       return viewStartMs + ratio * (viewEndMs - viewStartMs);
     });
-  }, [viewStartMs, viewEndMs]);
+  }, [viewStartMs, viewEndMs, width]);
 
   const hasDisabledRanges = RIO_AGORA_RANGE_OPTIONS.some(
     (opt) => !availableSet.has(opt.key),
@@ -258,7 +249,9 @@ export function RioAgoraChart({
     pointIdxInVisible: number,
   ) {
     let targetVisibleIdx: number | null = null;
-    if (event.key === "ArrowRight") {
+    if (event.key === "Enter" || event.key === " ") {
+      targetVisibleIdx = pointIdxInVisible;
+    } else if (event.key === "ArrowRight") {
       targetVisibleIdx = Math.min(
         visiblePoints.length - 1,
         pointIdxInVisible + 1,
@@ -283,11 +276,8 @@ export function RioAgoraChart({
   }
 
   function handleZoomOut() {
-    setZoomFactor((prev) => {
-      const next = prev === 4 ? 2 : 1;
-      if (next === 1) setPanRatio(1);
-      return next;
-    });
+    if (zoomFactor === 2) setPanRatio(1);
+    setZoomFactor(zoomFactor === 4 ? 2 : 1);
   }
 
   function handleZoomReset() {
@@ -317,9 +307,14 @@ export function RioAgoraChart({
 
   return (
     <section
+      ref={panel}
       className="rio-agora-chart-panel"
       aria-label="Gráfico interativo de nível do Rio Pomba"
     >
+      <header className={styles.chartHeading}>
+        <strong>Nível {synthetic ? "sintético" : "na régua"} · {ANA_STATION_NAME} ({stationId})</strong>
+        <span>Amostras individuais em metros · {unconfirmedClock ? "relógio da fonte" : "Horário de Brasília"}</span>
+      </header>
       <div className="rio-agora-chart-toolbar">
         <div
           className="rio-agora-range-bar"
@@ -340,7 +335,7 @@ export function RioAgoraChart({
                 title={
                   enabled
                     ? `Exibir janela ${option.label}`
-                    : `${option.label} indisponível: arquivo histórico local não habilitado`
+                    : `${option.label} indisponível: sem série autorizada disponível`
                 }
                 onClick={() => {
                   if (!enabled) return;
@@ -367,7 +362,7 @@ export function RioAgoraChart({
             type="button"
             className="rio-agora-zoom-btn"
             onClick={handleZoomIn}
-            disabled={zoomFactor >= 4 || model.points.length === 0}
+            disabled={zoomFactor >= 4 || model.points.length < 2}
             aria-label="Aproximar gráfico"
           >
             +
@@ -441,13 +436,12 @@ export function RioAgoraChart({
 
       {hasDisabledRanges && (
         <p className="rio-agora-range-hint">
-          Janelas históricas (7d, 30d e Personalizado) ficam desabilitadas sem
-          arquivo histórico local autorizado e configurado.
+          Janelas desativadas não têm arquivo autorizado disponível.
         </p>
       )}
 
       {isLoadingRange && (
-        <p className="rio-agora-range-hint">Consultando janela selecionada…</p>
+        <p className="rio-agora-range-hint" aria-live="polite">Consultando janela selecionada…</p>
       )}
       {rangeError && (
         <p className="rio-agora-range-error" role="alert">
@@ -455,7 +449,7 @@ export function RioAgoraChart({
         </p>
       )}
 
-      {model.points.length === 0 ? (
+      {isLoadingRange ? null : model.points.length === 0 ? (
         <div className="rio-agora-empty-chart">
           Sem medições válidas na janela selecionada (nenhum valor interpolado
           ou preenchido com zero).
@@ -466,8 +460,9 @@ export function RioAgoraChart({
             <svg
               viewBox={`0 0 ${width} ${height}`}
               className="rio-agora-svg"
-              role="img"
+              role="group"
               aria-label={`Série de nível do rio na estação ${stationId} em metros (${model.points.length} medições válidas, ${model.gaps.length} lacunas preservadas)`}
+              aria-describedby={`${clipId}-help`}
             >
               <defs>
                 <clipPath id={clipId}>
@@ -492,7 +487,7 @@ export function RioAgoraChart({
                       x={padLeft - 6}
                       y={y + 4}
                       textAnchor="end"
-                      fontSize={10}
+                      fontSize={11}
                       fill="#475569"
                     >
                       {val.toFixed(2).replace(".", ",")} m
@@ -524,7 +519,7 @@ export function RioAgoraChart({
                             ? "end"
                             : "middle"
                       }
-                      fontSize={10}
+                      fontSize={11}
                       fill="#475569"
                     >
                       {formatAxisTick(tickMs, viewEndMs - viewStartMs, unconfirmedClock)}
@@ -534,7 +529,7 @@ export function RioAgoraChart({
               })}
 
               <g clipPath={`url(#${clipId})`}>
-                {/* Gap bands (missing values, conflicts, or >30min cadence gaps) */}
+                {/* A known sampling grid breaks at the first absent position. */}
                 {model.gaps.map((gap, idx) => {
                   const x1 = toX(gap.startMs);
                   const x2 = toX(gap.endMs);
@@ -550,37 +545,9 @@ export function RioAgoraChart({
                       fill="rgba(217, 119, 6, 0.16)"
                     >
                       <title>
-                        {`Lacuna (${gap.reason}): ${formatChartTimestamp(gap.startMeasuredAt, unconfirmedClock)} → ${formatChartTimestamp(gap.endMeasuredAt, unconfirmedClock)}`}
+                        {`Lacuna · ${gapLabels[gap.reason]} · ${formatChartTimestamp(gap.startMeasuredAt, unconfirmedClock)} → ${formatChartTimestamp(gap.endMeasuredAt, unconfirmedClock)}`}
                       </title>
                     </rect>
-                  );
-                })}
-
-                {/* Conditional reference lines ONLY for same station/source/unit */}
-                {referenceLines.map((line) => {
-                  const y = toY(line.stageM);
-                  return (
-                    <g key={line.id} data-reference-line={line.id}>
-                      <line
-                        x1={padLeft}
-                        x2={width - padRight}
-                        y1={y}
-                        y2={y}
-                        stroke={line.color}
-                        strokeDasharray="4 4"
-                        strokeWidth={1.1}
-                      />
-                      <text
-                        x={width - padRight - 4}
-                        y={y - 4}
-                        textAnchor="end"
-                        fontSize={9.5}
-                        fontWeight={700}
-                        fill={line.color}
-                      >
-                        {line.label}
-                      </text>
-                    </g>
                   );
                 })}
 
@@ -643,13 +610,32 @@ export function RioAgoraChart({
                   );
                 })}
 
+              </g>
+              {/* Keep the marker rings and keyboard focus visible at the edges. */}
+              <g>
+                {activePoint && (
+                  <line
+                    data-chart-cursor={activePoint.measuredAt}
+                    x1={toX(activePoint.epochMs)} x2={toX(activePoint.epochMs)}
+                    y1={padTop} y2={padTop + plotH}
+                    stroke="#0f2f5f" strokeDasharray="3 3" pointerEvents="none"
+                  />
+                )}
+                {peakPoint && (
+                  <circle
+                    data-chart-peak={peakPoint.measuredAt}
+                    cx={toX(peakPoint.epochMs)} cy={toY(peakPoint.stageM)}
+                    r={7} fill="none" stroke="#047857" strokeWidth={2}
+                    pointerEvents="none"
+                  />
+                )}
                 {/* Keyboard-focusable and pointer-interactive data points */}
                 {visiblePoints.map((pt, visibleIdx) => {
                   const cx = toX(pt.epochMs);
                   const cy = toY(pt.stageM);
                   const isActive = activePoint?.index === pt.index;
                   const isRoved = rovedIndex === pt.index;
-                  const label = `${formatChartTimestamp(pt.measuredAt, unconfirmedClock)}: ${levelFmt.format(pt.stageM)} m (${cmFmt.format(pt.rawStageCm)} cm originais)`;
+                  const label = `${formatChartTimestamp(pt.measuredAt, unconfirmedClock)} · ${levelFmt.format(pt.stageM)} m (${cmFmt.format(pt.rawStageCm)} cm)`;
                   return (
                     <circle
                       key={`pt-${pt.measuredAt}`}
@@ -663,7 +649,7 @@ export function RioAgoraChart({
                       data-chart-point="true"
                       cx={cx}
                       cy={cy}
-                      r={isActive ? 5 : 3.2}
+                      r={isActive ? 5 : visiblePoints.length * 6 > plotW ? 1.9 : 3.2}
                       fill={isActive ? "#0f2f5f" : "#1764d2"}
                       stroke={isActive ? "#ffffff" : "transparent"}
                       strokeWidth={isActive ? 1.8 : 0}
@@ -688,40 +674,59 @@ export function RioAgoraChart({
                 fill="none"
                 stroke="#cbd5e1"
                 strokeWidth={1}
+                pointerEvents="none"
               />
             </svg>
           </div>
 
           {activePoint && (
-            <div className="rio-agora-tooltip" data-testid="rio-agora-tooltip">
+            <div className="rio-agora-tooltip" data-testid="rio-agora-tooltip" aria-live="polite">
               <strong>
                 {formatChartTimestamp(activePoint.measuredAt, unconfirmedClock)}
               </strong>
               <span>
                 {levelFmt.format(activePoint.stageM)} m (
-                {cmFmt.format(activePoint.rawStageCm)} cm originais)
+                {cmFmt.format(activePoint.rawStageCm)} cm)
               </span>
+              {!unconfirmedClock && <small>{utcDateTime.format(activePoint.epochMs)} UTC</small>}
               {activePoint.qcStatus !== undefined && (
-                <small>QC {activePoint.qcStatus}</small>
+                <small>Qualidade na fonte · {activePoint.qcStatus}</small>
               )}
             </div>
           )}
 
+          {!activePoint && <p className="rio-agora-range-hint">Sem leitura válida neste zoom.</p>}
+          <p className={styles.chartHelp} id={`${clipId}-help`}>
+            Selecione um ponto ou use ← e → para percorrer as leituras. Home e End vão aos extremos visíveis.
+          </p>
           <div className="rio-agora-chart-legend">
+            {peak && (
+              <span>
+                <strong>◯ Pico da janela · {levelFmt.format(peak.stageM)} m · {formatChartTimestamp(peak.measuredAt, unconfirmedClock)}{!peakPoint && " · Fora deste zoom"}</strong>
+              </span>
+            )}
             <span>
-              <i className="legend-line-series" aria-hidden="true" /> Série
-              contínua válida (sem interpolação)
+              <i className="legend-line-series" aria-hidden="true" /> Amostras válidas
             </span>
             <span>
               <i className="legend-band-gap" aria-hidden="true" /> Lacuna /
               conflito ({model.gaps.length})
             </span>
             {referenceLines.length > 0 && (
-              <span>
-                Referências SGB/RHN {stationId}: 2,40 m · 2,75 m · 3,10 m
-              </span>
+              <div className={styles.references}>
+                <strong>Referências documentais do SGB em 2024 · RHN {stationId}</strong>
+                <div>
+                  {referenceLines.map((line, index) => (
+                    <span key={line.id} data-reference-line={line.id}>
+                      {index > 0 && " · "}{line.label}
+                    </span>
+                  ))}
+                </div>
+                Sem confirmação de vigência ou equivalência com a régua atual.
+              </div>
             )}
           </div>
+          <p className={styles.attribution}>{ANA_ATTRIBUTION}</p>
         </>
       )}
     </section>

@@ -196,6 +196,7 @@ test("GET /api/hydro/diagnostics rejects params and returns sanitized status wit
   archive.close();
 
   const secretEnv = {
+    FLOODSIM_ANA_PILOT_APPROVED: "true",
     FLOODSIM_ANA_MODE: "observed",
     FLOODSIM_LOCAL_DATA_DIR: dir,
     FLOODSIM_ANA_IDENTIFIER: "secret-cpf-12345678901",
@@ -285,9 +286,10 @@ test("Vercel serverless environment (VERCEL/VERCEL_ENV) isolates and disables lo
     vercelEnv,
     () => BASE_TIME,
   );
-  assert.equal(obs24h.status, 503);
+  assert.equal(obs24h.status, 403);
   assert.equal(obs24h.headers["Cache-Control"], "no-store");
   assert.deepEqual(obs24h.body, {
+    error:"restricted",
     classification: "observed",
     snapshot: null,
     status: "unavailable",
@@ -298,7 +300,7 @@ test("Vercel serverless environment (VERCEL/VERCEL_ENV) isolates and disables lo
     vercelEnv,
     () => BASE_TIME,
   );
-  assert.equal(obs7d.status, 503);
+  assert.equal(obs7d.status, 403);
   assert.equal(obs7d.headers["Cache-Control"], "no-store");
 
   const diag = await handleHydroDiagnosticsRequest(

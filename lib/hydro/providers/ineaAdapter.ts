@@ -1,4 +1,5 @@
 import https from "node:https";
+import { ineaFeedApproved } from "../hydroRights.ts";
 import { INEA_PADUA_STATION_ID, INEA_PADUA_XML_URL } from "../ineaParser.ts";
 import { getVerifiedIneaCaBundle } from "./ineaTlsChain.ts";
 
@@ -62,6 +63,9 @@ export function assertAllowedIneaUrl(rawUrl: string): URL {
   if (!ALLOWED_INEA_HOSTS.has(parsed.hostname)) {
     throw new Error(`Host não autorizado para fonte INEA: ${parsed.hostname}`);
   }
+  if (parsed.href !== INEA_PADUA_XML_URL || parsed.username || parsed.password) {
+    throw new Error("URL INEA não autorizada");
+  }
   return parsed;
 }
 
@@ -115,7 +119,7 @@ async function readResponseTextWithLimit(
 
   const combined = Buffer.concat(chunks, totalBytes);
   return {
-    text: combined.toString("utf8"),
+    text: new TextDecoder("utf-8",{fatal:true}).decode(combined),
     byteLength: totalBytes,
   };
 }
@@ -277,6 +281,9 @@ async function httpsGetIneaWithStrictTls(
             settled = true;
             cleanup();
             const combined = Buffer.concat(chunks, totalBytes);
+            let text: string;
+            try { text = new TextDecoder("utf-8", {fatal:true}).decode(combined); }
+            catch { reject(new Error("Invalid INEA encoding")); return; }
             const etagHeader = res.headers.etag;
             const lastModifiedHeader = res.headers["last-modified"];
             resolve({
@@ -288,7 +295,7 @@ async function httpsGetIneaWithStrictTls(
                   typeof lastModifiedHeader === "string"
                     ? lastModifiedHeader
                     : undefined,
-                text: combined.toString("utf8"),
+                text,
                 byteLength: totalBytes,
               },
             });
@@ -349,7 +356,7 @@ async function fetchViaInjectedFetch(
     headers: options.headers,
     signal: combineSignals(options.timeoutMs, options.signal),
     cache: "no-store",
-    redirect: "follow",
+    redirect: "error",
   });
 
   if (response.url) {
@@ -408,6 +415,9 @@ export function createIneaAdapter(
     stationId: INEA_PADUA_STATION_ID,
     sourceUrl,
     async fetchRawPayload(fetchOptions = {}): Promise<RawProviderFetchResult> {
+      if ((!injectedFetch || injectedFetch === globalThis.fetch) && !ineaFeedApproved()) {
+        throw new Error("INEA feed authorization pending");
+      }
       const targetUrl = assertAllowedIneaUrl(sourceUrl);
       const headers: Record<string, string> = {
         Accept: "application/xml, text/xml;q=0.9",

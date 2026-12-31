@@ -1,6 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import { AnaRiverCard } from "@/components/monitoring/AnaRiverCard";
+import { HydroMonitoringCard, StationSelector } from "@/components/monitoring/HydroMonitoringCard";
+import type { HydroMonitoringState } from "@/lib/hydro/useHydroMonitoring";
+import styles from "@/components/monitoring/RioAgora.module.css";
 import { ANA_SOURCE, ANA_STATION_ID, ANA_STATION_NAME } from "@/lib/hydro/anaContract";
 import {
   HYDRO_STATIONS,
@@ -25,9 +29,12 @@ function formatStageMeters(levelCm: number): string {
 
 export function MonitoringSection({
   onGoToMap,
+  monitoring,
 }: Readonly<{
   onGoToMap: () => void;
+  monitoring: HydroMonitoringState;
 }>) {
+  const [station, setStation] = useState<"ana" | "inea">("ana");
   return (
     <section
       className="content-page"
@@ -38,9 +45,7 @@ export function MonitoringSection({
           <div>
             <h2 id="monitoring-page-title">Monitoramento do Rio Pomba</h2>
             <p>
-              Leituras da estação Santo Antônio de Pádua II (RHN 58790002),
-              coletor local desacoplado (15 min · teto de 96 consultas/dia) e
-              inventário das estações da bacia local.
+              Rio Agora · Monitoramento experimental. Horários de Brasília, salvo indicação de UTC.
             </p>
           </div>
           <button
@@ -53,14 +58,18 @@ export function MonitoringSection({
         </header>
 
         <div className="official-notice-banner" role="note">
-          <strong>Aviso importante:</strong> Esta plataforma não substitui os
-          alertas e as orientações dos órgãos oficiais. Em caso de emergência,
+          <strong>Esta plataforma não substitui os alertas oficiais.</strong> Em caso de emergência,
           consulte a Defesa Civil Municipal, o INEA e o SGB.
         </div>
 
-        <div className="monitoring-layout">
+        <StationSelector monitoring={monitoring} selected={station} onSelect={setStation} />
+        <div className={`monitoring-layout ${styles.layout}`}>
           <div className="monitoring-primary">
-            <AnaRiverCard id="monitoring-section-card" />
+            {station === "ana" ? (
+              <AnaRiverCard id="monitoring-section-card" monitoring={monitoring} />
+            ) : (
+              <HydroMonitoringCard />
+            )}
           </div>
 
           <div className="monitoring-secondary">
@@ -213,7 +222,7 @@ export function DataSourcesSection({
               <strong>2. Rio Agora — {ANA_SOURCE}</strong>
             </div>
             <p className="section-lead">
-              Série telemétrica de nível do Rio Pomba, em metros, na estação {ANA_STATION_NAME} ({ANA_STATION_ID}).
+              ANA — Agência Nacional de Águas e Saneamento Básico / HidroWeb. Nível do Rio Pomba, em metros, na estação {ANA_STATION_NAME} ({ANA_STATION_ID}).
             </p>
             <dl className="meta-list">
               <div>
@@ -227,22 +236,19 @@ export function DataSourcesSection({
                 </dd>
               </div>
               <div>
-                <dt>Janela, coletor local e arquivo</dt>
+                <dt>Janela e coleta</dt>
                 <dd>
-                  Últimas 24 h no snapshot operacional (<code>atual.json</code>). O
-                  painel consulta a série a cada 5 min sem disparar coleta no
-                  servidor; o coletor local desacoplado opera em cadência de
-                  15 min (máximo de 96 consultas/dia) e grava janelas estendidas
-                  em <code>collector_archive.sqlite</code> apenas quando
-                  configurado e autorizado (<code>crosswalkValidated = false</code>).
+                  O painel lê a cópia das últimas 24 h sem consultar a ANA. No piloto autorizado,
+                  o coletor usa PostgreSQL e tem intervalo nominal de 15 minutos, com teto interno
+                  de 96 tentativas por dia UTC. O histórico de longo prazo usa resumos derivados.
                 </dd>
               </div>
               <div>
                 <dt>Horários e fuso da fonte</dt>
                 <dd>
-                  Medição e consulta à fonte são informadas separadamente, em
-                  horário de Brasília quando confirmado; sem confirmação do fuso
-                  de origem, preserva-se o relógio da fonte sem fabricar UTC.
+                  Na série telemétrica adotada da estação 58790002, a ANA confirmou UTC para os
+                  horários da medição e da atualização na origem. A consulta ao serviço é outro
+                  instante. O painel identifica o horário de Brasília e os horários em UTC.
                 </dd>
               </div>
               <div>
@@ -254,8 +260,7 @@ export function DataSourcesSection({
                   iframes SAMEORIGIN (<code>hidro213042120.html</code> e{" "}
                   <code>graficos213042120.html</code>), limiares próprios (4,00 m /
                   5,00 m, não aplicáveis à 58790002) e ausência de licença
-                  aberta de redistribuição — coleta ao vivo mantida desativada (
-                  <code>FLOODSIM_ENABLE_LIVE_INEA=false</code>).
+                  aberta de redistribuição. A telemetria aguarda autorização e confirmação do relógio da fonte.
                 </dd>
               </div>
             </dl>

@@ -1,3 +1,4 @@
+import { isProtectedPilot, ineaFeedApproved } from "./hydroRights.ts";
 import type { HydroGaugeReference } from "./contract.ts";
 
 export type OperationalStationProvider = "ana" | "inea";
@@ -213,7 +214,7 @@ export function listStationsByProvider(
  * Evaluates whether a registered station is enabled in the given environment.
  * All stations are disabled by default:
  * - `58790002` (ANA primary): enabled ONLY when `FLOODSIM_ANA_MODE` is `"demo"`, `"synthetic"`, or `"observed"`.
- * - `213042120` (INEA): enabled ONLY when `FLOODSIM_ENABLE_LIVE_INEA === "true"` and ANA demo/synthetic mode is not active.
+ * - `213042120` (INEA): feed rights required even with the legacy flag.
  * - `58788600`, `58770000`, `58789000` (`INEA-BE7176FE`): always inactive (`false`).
  */
 export function isStationEnabled(
@@ -231,13 +232,13 @@ export function isStationEnabled(
   const anaMode = env.FLOODSIM_ANA_MODE;
   if (entry.provider === "ana" && entry.stationId === "58790002") {
     return (
-      anaMode === "demo" || anaMode === "synthetic" || anaMode === "observed"
+      anaMode === "demo" || anaMode === "synthetic" || (anaMode === "observed" && isProtectedPilot(env))
     );
   }
 
   if (entry.provider === "inea" && entry.stationId === "213042120") {
     if (anaMode === "demo" || anaMode === "synthetic") return false;
-    return env.FLOODSIM_ENABLE_LIVE_INEA === "true";
+    return ineaFeedApproved() && env.FLOODSIM_ENABLE_LIVE_INEA === "true";
   }
 
   return false;

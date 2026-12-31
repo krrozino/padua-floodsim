@@ -1,5 +1,4 @@
 import { mkdirSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, isAbsolute } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -22,15 +21,14 @@ import {
   type AnaSharedMeasurementStore,
 } from "./anaScheduleCoordinator.ts";
 
-const require = createRequire(import.meta.url);
-
 function openSqliteDatabase(path: string): DatabaseSync {
   if (!path || !isAbsolute(path)) {
     throw new AnaSharedStoreUnavailableError("ANA shared SQLite store path must be absolute");
   }
   try {
     mkdirSync(dirname(path), { recursive: true });
-    const { DatabaseSync: SqliteDatabase } = require("node:sqlite") as typeof import("node:sqlite");
+    // Resolve locally in Node 24. Turbopack cannot emit a CommonJS URL for node:sqlite.
+    const { DatabaseSync: SqliteDatabase } = process.getBuiltinModule("node:sqlite");
     const db = new SqliteDatabase(path);
     db.exec(`
       PRAGMA busy_timeout = 5000;

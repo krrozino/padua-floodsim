@@ -1,8 +1,9 @@
-﻿import { execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
+import { pilotNodeArgs } from "./fixtures/hydro/pilotEnvironment";
 
 const exec = promisify(execFile);
 const demoActive = process.env.FLOODSIM_DEMO_COMPOSITION === "1";
@@ -48,12 +49,12 @@ test("DEMO composition shows Rio Agora shared store + empty-window preservation 
   expect((await blockedLocal.json()).reasonCode).toBe("blocked_local_data");
 
   // 2. Populate shared store via CLI with valid fixture, then run empty-window refresh (--ignore-cadence)
-  const firstRun = await exec(process.execPath, ["scripts/run-ana-snapshot.ts", "--synthetic", "--once"], {
+  const firstRun = await exec(process.execPath, [...pilotNodeArgs(dir), "scripts/run-ana-snapshot.ts", "--synthetic", "--once"], {
     env: { ...process.env, FLOODSIM_ANA_SHARED_STORE_PATH: dbPath, FLOODSIM_ANA_SYNTHETIC_FIXTURE: validFixture },
   });
   expect(firstRun.stdout).toMatch(/Snapshot ANA \(synthetic\): saved/);
 
-  const secondRun = await exec(process.execPath, ["scripts/run-ana-snapshot.ts", "--synthetic", "--once", "--ignore-cadence"], {
+  const secondRun = await exec(process.execPath, [...pilotNodeArgs(dir), "scripts/run-ana-snapshot.ts", "--synthetic", "--once", "--ignore-cadence"], {
     env: { ...process.env, FLOODSIM_ANA_SHARED_STORE_PATH: dbPath, FLOODSIM_ANA_SYNTHETIC_FIXTURE: emptyFixture },
   });
   expect(secondRun.stdout).toMatch(/Snapshot ANA \(synthetic\): skipped_empty/);
@@ -62,6 +63,8 @@ test("DEMO composition shows Rio Agora shared store + empty-window preservation 
   expect(liveRes.status()).toBe(200);
   const reading = await liveRes.json();
   expect(reading.status).toBe("fresh");
+  expect(reading.classification).toBe("synthetic");
+  expect(reading.snapshot).toMatchObject({ classification: "synthetic", stationId: "58790002" });
   expect(reading.snapshot.rows[0].stageM).toBe(2.48);
 
   // 3. Render the combined UI in loopback and verify both Monitoramento and Histórico Privado
@@ -98,6 +101,9 @@ test("DEMO composition shows Rio Agora shared store + empty-window preservation 
           anaFluCrossReference: isPonte ? "58789000" : "58774000",
           unit: "cm",
           classification: "synthetic_fixture",
+          source: "Fixture sintética local",
+          authorizationStatus: "synthetic",
+          crosswalkValidated: false,
           date: "2013-01-01",
           verification: "all",
           clockNote: "Fixture sintética identificada: até 2014 em BRT/BRST convertida para UTC.",
@@ -105,10 +111,10 @@ test("DEMO composition shows Rio Agora shared store + empty-window preservation 
           coverage: { first: "2013-01-01T00:00:00Z", last: "2013-01-01T23:45:00Z", totalRows: 4 },
           stations,
           rows: [
-            { time: "2013-01-01T02:00:00Z", raw: isPonte ? 180 : 210, corrected: isPonte ? 180 : 210, conflict: 0, verificationStatus: "verified" },
-            { time: "2013-01-01T02:15:00Z", raw: isPonte ? 185 : 215, corrected: isPonte ? 185 : 215, conflict: 0, verificationStatus: "verified" },
-            { time: "2013-01-01T02:30:00Z", raw: isPonte ? 190 : 220, corrected: isPonte ? 190 : 220, conflict: 0, verificationStatus: "verified" },
-            { time: "2013-01-01T02:45:00Z", raw: isPonte ? 188 : 218, corrected: isPonte ? 188 : 218, conflict: 0, verificationStatus: "verified" },
+            { time: "2013-01-01T02:00:00Z", raw: isPonte ? 180 : 210, corrected: isPonte ? 180 : 210, conflict: 0, verificationState: "verified", quality: null, origin: "synthetic" },
+            { time: "2013-01-01T02:15:00Z", raw: isPonte ? 185 : 215, corrected: isPonte ? 185 : 215, conflict: 0, verificationState: "verified", quality: null, origin: "synthetic" },
+            { time: "2013-01-01T02:30:00Z", raw: isPonte ? 190 : 220, corrected: isPonte ? 190 : 220, conflict: 0, verificationState: "verified", quality: null, origin: "synthetic" },
+            { time: "2013-01-01T02:45:00Z", raw: isPonte ? 188 : 218, corrected: isPonte ? 188 : 218, conflict: 0, verificationState: "verified", quality: null, origin: "synthetic" },
           ],
         }),
       });
@@ -118,8 +124,11 @@ test("DEMO composition shows Rio Agora shared store + empty-window preservation 
   });
 
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  await expect(page.getByText("2,48 m", { exact: true })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText("ANA HidroWebService").first()).toBeVisible();
+  await page.getByRole("link", { name: "Monitoramento", exact: true }).click();
+  const monitor = page.locator("#monitoring-section-card");
+  await expect(monitor.locator(".river-grid")).toContainText("2,48 m");
+  await expect(monitor).toContainText("Demonstração com dados sintéticos");
+  await expect(monitor).toContainText("ANA HidroWebService");
 
   await page.screenshot({ path: join(dir, "demo-monitor.png"), fullPage: false });
   await page.getByRole("link", { name: "Histórico", exact: true }).click();
@@ -130,7 +139,9 @@ test("DEMO composition shows Rio Agora shared store + empty-window preservation 
 
   const stationSelect = page.locator("#private-inea-station");
   await stationSelect.selectOption("INEA-BE7176FE");
-  await expect(page.getByRole("article", { name: /INEA · Histórico privado/i }).getByText(/Ponte Paraoquena/).first()).toBeVisible();
+  await expect(page.getByRole("article", { name: /INEA · Histórico privado/i }))
+    .toContainText("Estação INEA-BE7176FE (Ponte Paraoquena)");
+  await expect(privateHeading).toContainText("Fixture sintética identificada");
 
   await page.screenshot({ path: join(dir, "demo-monitor-history.png"), fullPage: false });
 });

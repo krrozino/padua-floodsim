@@ -1,15 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { DIRECTION_LABELS } from "@/lib/hydro/monitoringState";
+import { computeLiveMetrics } from "@/lib/hydro/liveMetrics";
+import type { HydroMonitoringState } from "@/lib/hydro/useHydroMonitoring";
+import styles from "./RioAgora.module.css";
 import { RioAgoraChart } from "@/components/monitoring/RioAgoraChart";
 import {
   ANA_DISPLAY_ZONE,
-  ANA_POLL_MS,
+  ANA_ATTRIBUTION,
   ANA_SOURCE,
   ANA_STATION_ID,
   ANA_STATION_NAME,
   ANA_UNCONFIRMED_OFFSET,
-  isAnaReading,
+  isSyntheticArchiveReading,
   type AnaReading,
 } from "@/lib/hydro/anaContract";
 import {
@@ -52,6 +56,11 @@ const cmFmt = new Intl.NumberFormat("pt-BR", {
 });
 const signedDeltaM = new Intl.NumberFormat("pt-BR", {
   minimumFractionDigits: 2,
+  maximumFractionDigits: 4,
+  signDisplay: "exceptZero",
+});
+const signedDeltaCm = new Intl.NumberFormat("pt-BR", {
+  minimumFractionDigits: 1,
   maximumFractionDigits: 2,
   signDisplay: "exceptZero",
 });
@@ -127,25 +136,37 @@ const TABLE_LABELS: Readonly<Record<RioAgoraRangeKey, string>> = {
   custom: "Cotas do recorte personalizado",
 };
 
-function formatDeltaText(metric: WindowDeltaMetric): string {
+function formatDeltaText(metric: Pick<WindowDeltaMetric, 'deltaCm' | 'deltaM'>): string {
   if (metric.deltaM === null || metric.deltaCm === null) {
     return "Indisponível";
   }
-  return `${signedDeltaM.format(metric.deltaM)} m (${signedRate.format(metric.deltaCm)} cm)`;
+  return `${signedDeltaM.format(metric.deltaM)} m (${signedDeltaCm.format(metric.deltaCm)} cm)`;
 }
+
+const variationLabels = {
+  "15m": "15 min", "1h": "1 h", "3h": "3 h", "6h": "6 h", "12h": "12 h", "24h": "24 h",
+} as const;
+const variationsByRange = {
+  "6h": ["15m", "1h", "3h", "6h"],
+  "12h": ["15m", "1h", "3h", "6h", "12h"],
+  "24h": ["15m", "1h", "3h", "6h", "12h", "24h"],
+} as const;
+const archivedVariations = ["1h", "3h", "6h"] as const;
 
 export function AnaRiverCard({
   cardRef,
+  monitoring,
   id = "realtime-card",
   showMapContext = true,
 }: {
+  monitoring: HydroMonitoringState;
   cardRef?: RefObject<HTMLElement | null>;
   id?: string;
   showMapContext?: boolean;
 }) {
-  const [reading, setReading] = useState<AnaReading | null>(null);
+  const { reading, problem, ageMinutes } = monitoring;
+  const rangeRequest = useRef<AbortController | null>(null);
   const [archiveReading, setArchiveReading] = useState<AnaReading | null>(null);
-  const [connectionLost, setConnectionLost] = useState(false);
   const [selectedRange, setSelectedRange] = useState<RioAgoraRangeKey>("24h");
   const [customWindow, setCustomWindow] = useState<{
     from: string;
@@ -155,47 +176,15 @@ export function AnaRiverCard({
   const [rangeError, setRangeError] = useState<string | null>(null);
 
   useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function load() {
-      try {
-        const signal = AbortSignal.any([
-          controller.signal,
-          AbortSignal.timeout(10_000),
-        ]);
-        const response = await fetch(
-          `/api/hydro/observations?provider=ana&station=${ANA_STATION_ID}`,
-          {
-            cache: "no-store",
-            signal,
-          },
-        );
-        if (response.status !== 200 && response.status !== 503) {
-          throw new Error("Snapshot HTTP");
-        }
-        const result: unknown = await response.json();
-        if (!isAnaReading(result)) throw new Error("Snapshot contract");
-        if (!controller.signal.aborted) {
-          setReading(result);
-          setConnectionLost(false);
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          setReading(null);
-          setConnectionLost(true);
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          timer = setTimeout(load, ANA_POLL_MS);
-        }
-      }
+    if (!reading?.classification) {
+      setArchiveReading(null);
+      setSelectedRange("24h");
+      setRangeError(null);
+      setCustomWindow(null);
+      setIsLoadingRange(false);
     }
-    void load();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, []);
+    return () => rangeRequest.current?.abort();
+  }, [reading?.classification]);
 
   const fetchArchiveRange = useCallback(
     async (
@@ -203,6 +192,8 @@ export function AnaRiverCard({
       fromIso?: string,
       toIso?: string,
     ) => {
+      const request = new AbortController();
+      rangeRequest.current = request;
       setIsLoadingRange(true);
       setRangeError(null);
       try {
@@ -219,14 +210,18 @@ export function AnaRiverCard({
           `/api/hydro/observations?${params.toString()}`,
           {
             cache: "no-store",
-            signal: AbortSignal.timeout(10_000),
+            redirect: "error",
+            signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]),
           },
         );
         if (response.status !== 200 && response.status !== 503) {
           throw new Error("Archive HTTP");
         }
         const result: unknown = await response.json();
-        if (!isAnaReading(result) || !result.snapshot) {
+        if (request.signal.aborted) return;
+        if (response.status !== 200 ||
+            !isSyntheticArchiveReading(result, range, Date.now(), fromIso, toIso) ||
+            result.classification !== reading?.classification) {
           setArchiveReading(null);
           setRangeError(
             "Arquivo histórico indisponível ou sem leituras para o intervalo.",
@@ -235,17 +230,20 @@ export function AnaRiverCard({
         }
         setArchiveReading(result);
       } catch {
+        if (request.signal.aborted) return;
         setArchiveReading(null);
         setRangeError("Não foi possível consultar a janela histórica local.");
       } finally {
-        setIsLoadingRange(false);
+        if (!request.signal.aborted) setIsLoadingRange(false);
       }
     },
-    [],
+    [reading?.classification],
   );
 
   const handleSelectRange = useCallback(
     (range: RioAgoraRangeKey, customFrom?: string, customTo?: string) => {
+      rangeRequest.current?.abort();
+      setIsLoadingRange(false);
       setSelectedRange(range);
       setRangeError(null);
       setArchiveReading(null);
@@ -273,7 +271,10 @@ export function AnaRiverCard({
     selectedRange === "30d" ||
     selectedRange === "custom";
 
-  const activeReading = isArchiveRange ? archiveReading : reading;
+  const activeReading = isArchiveRange
+    ? (archiveReading?.classification === reading?.classification &&
+        reading?.availableRanges?.includes(selectedRange) ? archiveReading : null)
+    : reading;
 
   const status =
     activeReading?.status ??
@@ -281,7 +282,7 @@ export function AnaRiverCard({
       ? isLoadingRange
         ? "loading"
         : "unavailable"
-      : connectionLost
+      : problem
         ? "unavailable"
         : "loading");
   const snapshot = activeReading?.snapshot ?? null;
@@ -289,7 +290,7 @@ export function AnaRiverCard({
 
   const activeRows = useMemo(() => {
     if (!snapshot) return [];
-    if (selectedRange === "6h" || selectedRange === "12h") {
+    if (selectedRange === "6h" || selectedRange === "12h" || selectedRange === "24h") {
       return filterRowsByRange(
         snapshot.rows,
         selectedRange,
@@ -300,27 +301,38 @@ export function AnaRiverCard({
     return snapshot.rows;
   }, [snapshot, selectedRange, unconfirmedClock]);
 
+  const live = useMemo(() =>
+    computeLiveMetrics(isArchiveRange ? null : snapshot,
+      selectedRange === "6h" ? 6 : selectedRange === "12h" ? 12 : 24),
+    [isArchiveRange, snapshot, selectedRange]);
+  const measurementStepMs = live.cadenceMinutes === null ? undefined : live.cadenceMinutes * 60_000;
+  const variations = isArchiveRange ? archivedVariations : variationsByRange[selectedRange];
   const metrics = useMemo(
     () =>
       computeRioAgoraWindowMetrics(snapshot, {
         readingRainfall: activeReading?.rainfall,
         rangeRows: activeRows,
+        measurementStepMs,
       }),
-    [snapshot, activeReading?.rainfall, activeRows],
+    [snapshot, activeReading?.rainfall, activeRows, measurementStepMs],
   );
 
-  const latest = snapshot?.rows.find((row) => row.stageM !== null && row.conflict !== true);
+  const stuck = !isArchiveRange && live.flags.includes("possible_stuck_signal");
+  const partial = metrics.gapCount > 0 || metrics.conflictCount > 0 || live.flags.includes("gap");
+  const latest = activeRows.find((row) => row.stageM !== null && row.conflict !== true);
   const synthetic = activeReading?.classification === "synthetic";
   const labels = {
     loading: "Consultando…",
-    fresh: unconfirmedClock ? "Consulta recente" : "Atualizado",
+    fresh: !latest ? "Sem medições" : unconfirmedClock ? "Consulta recente" : "Atualizado",
     stale: "Desatualizado",
-    unavailable: "Indisponível",
+    unavailable: problem === "disabled" ? "Acesso desativado" : "Indisponível",
   };
 
   const observationState: ObservationState | null =
     status === "loading"
       ? null
+      : problem === "invalid" ? "invalid_data"
+      : problem === "empty" || (snapshot && !latest) ? "no_measurements"
       : (activeReading?.observationState ??
         deriveObservationState({
           status,
@@ -330,7 +342,6 @@ export function AnaRiverCard({
         }));
 
   const availableRanges =
-    activeReading?.availableRanges ??
     reading?.availableRanges ??
     ["6h", "12h", "24h"];
   const tableLabel = TABLE_LABELS[selectedRange];
@@ -342,7 +353,7 @@ export function AnaRiverCard({
 
   const latestRawCm =
     latest?.stageM != null
-      ? (latest.rawStageCm ?? Math.round(latest.stageM * 10000) / 100)
+      ? latest.rawStageCm ?? null
       : null;
 
   return (
@@ -350,8 +361,9 @@ export function AnaRiverCard({
       ref={cardRef}
       id={id}
       tabIndex={-1}
-      className="card realtime"
+      className={`card realtime ${styles.panel}`}
       aria-labelledby={`${id}-title`}
+      data-origin={activeReading?.classification}
       data-classification={synthetic ? "mock" : latest ? "observed" : undefined}
     >
       <div className="card-heading hydro-heading">
@@ -364,9 +376,9 @@ export function AnaRiverCard({
               </span>
             )}
             <span className={`hydro-status-pill ${status}`} role="status">
-              <i aria-hidden="true" /> {labels[status]}
+              <i aria-hidden="true" /> {isArchiveRange && snapshot ? "Arquivo histórico" : labels[status]}
             </span>
-            {observationState && (
+            {observationState && !isArchiveRange && (
               <span
                 className="hydro-observation-state"
                 data-observation-state={observationState}
@@ -395,9 +407,14 @@ export function AnaRiverCard({
           : `Horário de Brasília (${ANA_DISPLAY_ZONE})`}
       </p>
 
+      {problem && snapshot && !isArchiveRange && (
+        <p className="hydro-condition-alert stale">
+          Falha ao atualizar. Última cópia válida, desatualizada.
+        </p>
+      )}
       <div className="river-grid">
         <div>
-          <span>Última cota válida</span>
+          <span>{isArchiveRange ? "Última cota da janela" : "Última cota válida"}</span>
           <strong>
             {latest?.stageM != null ? `${level.format(latest.stageM)} m` : "—"}
           </strong>
@@ -415,6 +432,9 @@ export function AnaRiverCard({
               unconfirmed={unconfirmedClock}
             />
           </strong>
+          {latest && !isArchiveRange && ageMinutes !== null && (
+            <small className="hydro-cell-sub">Há {ageMinutes} min</small>
+          )}
           {(latest?.updatedAt || publishedAt) && (
             <small className="hydro-cell-sub">
               {latest?.updatedAt
@@ -442,7 +462,7 @@ export function AnaRiverCard({
         </div>
       </div>
 
-      {status === "stale" && (
+      {status === "stale" && !problem && !isArchiveRange && (
         <p className="hydro-condition-alert stale">
           {unconfirmedClock
             ? "A consulta está atrasada."
@@ -451,7 +471,10 @@ export function AnaRiverCard({
       )}
       {status === "unavailable" && !isArchiveRange && (
         <p className="hydro-condition-alert unavailable">
-          Sem leitura recente disponível.
+          {problem === "disabled" ? "A exibição desta estação está desativada."
+            : problem === "invalid" ? "O aplicativo recebeu uma resposta inválida."
+            : problem === "empty" ? "Sem dados para o período."
+            : "Sem leitura recente disponível."}
         </p>
       )}
 
@@ -481,54 +504,105 @@ export function AnaRiverCard({
               className="rio-agora-metrics-grid"
               aria-label="Indicadores verificáveis da janela"
             >
+              {!isArchiveRange && (
+                <>
+                  <div className="rio-agora-metric-box">
+                    <span>Tendência retrospectiva · 1 h</span>
+                    <strong>
+                      {DIRECTION_LABELS[live.direction]}
+                      {live.rateCmPerHour !== null && ` · ${signedRate.format(live.rateCmPerHour)} cm/h`}
+                    </strong>
+                  </div>
+                  <div className="rio-agora-metric-box">
+                    <span>Cobertura da janela · {selectedRange}</span>
+                    <strong>{live.coveragePercent === null || live.expected === null
+                      ? unconfirmedClock ? "Fuso desconhecido" : "Frequência não confirmada"
+                      : `${cmFmt.format(live.coveragePercent)}% · ${live.valid} de ${live.expected}`}</strong>
+                  </div>
+                </>
+              )}
               <div className="rio-agora-metric-box">
-                <span>Variação 1 h</span>
-                <strong>{formatDeltaText(metrics.deltas["1h"])}</strong>
-              </div>
-              <div className="rio-agora-metric-box">
-                <span>Variação 3 h</span>
-                <strong>{formatDeltaText(metrics.deltas["3h"])}</strong>
-              </div>
-              <div className="rio-agora-metric-box">
-                <span>Variação 6 h</span>
-                <strong>{formatDeltaText(metrics.deltas["6h"])}</strong>
-              </div>
-              <div className="rio-agora-metric-box">
-                <span>
-                  Máxima / Mínima (
-                  {selectedRange === "custom" ? "recorte" : selectedRange})
-                </span>
+                <span>Máxima / Mínima ({selectedRange === "custom" ? "recorte" : selectedRange})</span>
                 <strong>
                   {metrics.max && metrics.min
                     ? `${level.format(metrics.max.stageM)} m / ${level.format(metrics.min.stageM)} m`
-                    : "—"}
-                </strong>
-              </div>
-              <div className="rio-agora-metric-box">
-                <span>Tendência observada (Δt exato)</span>
-                <strong>
-                  {metrics.trend.rateCmPerHour !== null
-                    ? `${signedRate.format(metrics.trend.rateCmPerHour)} cm/h`
                     : "Indisponível"}
                 </strong>
               </div>
-              <div className="rio-agora-metric-box">
-                <span>Chuva recente</span>
-                <strong>
+              <div className={styles.quality} data-partial={partial || stuck} data-testid="monitoring-quality">
+                <strong>Qualidade</strong>
+                {metrics.validCount} leituras · {metrics.gapCount} {metrics.gapCount === 1 ? "lacuna" : "lacunas"} ·{" "}
+                {metrics.conflictCount} {metrics.conflictCount === 1 ? "conflito" : "conflitos"}
+                {stuck && <b>Sinal constante nas últimas nove amostras. Confira o sensor.</b>}
+                {!stuck && partial && <span>Há falhas na série.</span>}
+              </div>
+              {variations.map(key => {
+                const cm = live.deltasCm[key];
+                const delta = isArchiveRange && (key === "1h" || key === "3h" || key === "6h")
+                  ? metrics.deltas[key] : { deltaCm: cm, deltaM: cm === null ? null : cm / 100 };
+                return (
+                  <div key={key} data-variation={key} className="rio-agora-metric-box">
+                    <span>Variação {variationLabels[key]}</span>
+                    <strong>{formatDeltaText(delta)}</strong>
+                  </div>
+                );
+              })}
+              <div className={styles.secondary}>
+                <span>Taxa entre as duas últimas leituras · <strong>
+                  {metrics.trend.rateCmPerHour !== null && !unconfirmedClock
+                    ? `${signedRate.format(metrics.trend.rateCmPerHour)} cm/h`
+                    : "Indisponível"}
+                </strong></span>
+                <span>Chuva {metrics.rainfall.windowMinutes === 1440 ? "24 h" : "recente"} ·{" "}
                   {metrics.rainfall.available && metrics.rainfall.rainMm !== null
                     ? `${rainFmt.format(metrics.rainfall.rainMm)} mm (${metrics.rainfall.windowMinutes} min)`
                     : metrics.rainfall.reasonLabel}
-                </strong>
+                </span>
+                <span>Vazão · Sem série verificada</span>
               </div>
             </div>
+          )}
+          {snapshot && status !== "unavailable" && (
+            <details className={styles.explain}>
+              <summary>Qualidade e método de cálculo</summary>
+              <p>
+                {isArchiveRange
+                  ? "A variação compara pares com tolerância de até 7,5 min."
+                  : "A variação parte da última leitura válida e requer um par no intervalo exato. A referência pode anteceder o início do gráfico. A tendência descreve a última hora completa com pelo menos três amostras regulares. O projeto usa variação absoluta inferior a 1 cm/h para indicar estabilidade."}
+                {" "}A taxa entre leituras usa o tempo decorrido
+                {metrics.trend.deltaMinutes !== null && ` (${cmFmt.format(metrics.trend.deltaMinutes)} min)`}.
+                Os indicadores descrevem o passado e não preveem a evolução do rio.
+              </p>
+              {selectedRange === "24h" && live.deltasCm["24h"] === null && (
+                <p>A janela disponível não contém duas leituras válidas separadas por exatamente 24 horas.</p>
+              )}
+              {!isArchiveRange && live.meanM !== null && (
+                <p>
+                  Média amostral de {level.format(live.meanM)} m
+                  {live.medianM !== null && ` · Mediana de ${level.format(live.medianM)} m`}
+                  {live.amplitudeM !== null && ` · Amplitude de ${level.format(live.amplitudeM)} m`}.
+                </p>
+              )}
+              {!isArchiveRange && (
+                <p>
+                  {live.cadenceMinutes !== null && `Passo ${synthetic ? "sintético" : "inferido"} de ${live.cadenceMinutes} min. `}
+                  {live.received} registros recebidos · {live.duplicates} duplicados · {live.revisions} revisões.
+                  {live.flags.includes("out_of_order") && " A origem enviou registros fora de ordem."}
+                  {" "}Método {live.version}.
+                </p>
+              )}
+              <p>Sem série temporal verificada de chuva ou vazão para este gráfico.</p>
+            </details>
           )}
 
           <RioAgoraChart
             rows={activeRows}
+            synthetic={synthetic}
+            peak={metrics.max}
             stationId={snapshot?.stationId ?? ANA_STATION_ID}
             source={ANA_SOURCE}
             unconfirmedClock={unconfirmedClock}
-            cadenceMs={snapshot?.cadenceMs}
+            cadenceMs={measurementStepMs}
             conflicts={snapshot?.conflicts}
             selectedRange={selectedRange}
             availableRanges={availableRanges}
@@ -566,7 +640,7 @@ export function AnaRiverCard({
                         <time dateTime={measuredAt}>{hourLabel}</time>
                       </td>
                       <td>
-                        {stageM === null
+                        {stageM === null || conflict
                           ? conflict
                             ? "Sem cota válida (conflito)"
                             : "Sem cota válida"
@@ -583,7 +657,7 @@ export function AnaRiverCard({
                       <time dateTime={measuredAt}>{hour.format(date)}</time>
                     </td>
                     <td>
-                      {stageM === null
+                      {stageM === null || conflict
                         ? conflict
                           ? "Sem cota válida (conflito)"
                           : "Sem cota válida"
@@ -601,7 +675,9 @@ export function AnaRiverCard({
         {synthetic ? "Horários de medição simulados. " : ""}
         {unconfirmedClock &&
           "Com o fuso da fonte ainda em confirmação, a idade da medição é desconhecida. "}
-        O painel consulta a série a cada 5 minutos.
+        {ANA_ATTRIBUTION} · {ANA_STATION_NAME} ({ANA_STATION_ID}).
+        {" "}Régua própria. O painel verifica a cópia interna a cada 5 minutos
+        quando visível e aumenta o intervalo após falhas.
         {showMapContext && " O mapa SGB mantém sua seleção independente."}
       </small>
     </article>

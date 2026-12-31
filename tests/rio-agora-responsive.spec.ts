@@ -8,12 +8,16 @@ const VIEWPORTS = [
   { name: "mobile-390x844", width: 390, height: 844 },
   { name: "landscape-844x390", width: 844, height: 390 },
   { name: "tablet-768x1024", width: 768, height: 1024 },
+  { name: "landscape-1024x450", width: 1024, height: 450 },
+  { name: "desktop-1024x768", width: 1024, height: 768 },
+  { name: "desktop-1280x720", width: 1280, height: 720 },
   { name: "desktop-1440x900", width: 1440, height: 900 },
 ] as const;
 
 const FIXED_NOW = new Date("2026-12-07T18:00:00.000Z");
 
 async function setupOfflineRoutes(page: Page): Promise<string[]> {
+  await page.clock.setFixedTime(FIXED_NOW);
   const disallowedExternalUrls: string[] = [];
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
@@ -96,6 +100,25 @@ for (const vp of VIEWPORTS) {
     );
     expect(monitoringOverflow, `Overflow horizontal em Monitoramento em ${vp.name}`).toBe(true);
 
+    const clipped = await page.locator(
+      '#monitoring-section-card, #monitoring-section-card .river-grid, #monitoring-section-card .rio-agora-chart-panel, [aria-label="Estação em análise"] button',
+    ).evaluateAll(elements => elements.filter(el => el.scrollWidth > el.clientWidth + 1)
+      .map(el => el.className));
+    expect(clipped, `Conteúdo cortado em ${vp.name}`).toEqual([]);
+    const header = page.locator(".topbar");
+    if (vp.width === 390) expect(await header.evaluate(el => el.clientHeight)).toBeLessThan(130);
+    await page.mouse.move(0, 0);
+    const size = vp.width === 1024 ? vp.width + "x" + vp.height : String(vp.width);
+    await page.screenshot({ path: test.info().outputPath("monitoramento-" + size + ".png") });
+    if ([390, 1440].includes(vp.width)) {
+      const chart = monitoringCard.locator(".rio-agora-chart-panel");
+      const clip = await chart.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        return {x: rect.left + window.scrollX, y: rect.top + window.scrollY, width:rect.width, height:rect.height};
+      });
+      await page.evaluate(() => window.scrollTo(0,0));
+      await page.screenshot({fullPage:true, clip, path:test.info().outputPath("hidrograma-" + vp.width + ".png")});
+    }
     expect(disallowedExternalUrls).toEqual([]);
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);

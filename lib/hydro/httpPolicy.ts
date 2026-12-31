@@ -28,7 +28,7 @@ import {
 } from "./anaSnapshot.ts";
 import { createAnaSyntheticSnapshot } from "./anaSynthetic.ts";
 import {
-  validateHydroMonitoringResponse,
+
   type HydroMonitoringResponse,
 } from "./contract.ts";
 import { INEA_PADUA_STATION_ID } from "./ineaParser.ts";
@@ -40,7 +40,9 @@ import {
   resolveLocalDataDir,
   utcDateKey,
 } from "./localArchive.ts";
-import { hydroMonitoringService } from "./service.ts";
+import { ANA_LIVE, ineaFeedApproved, isProtectedPilot, permitsHydro } from "./hydroRights.ts";
+import { isAnaSnapshot, ANA_ATTRIBUTION, ANA_STATION_NAME, ANA_WINDOW_MS } from "./anaContract.ts";
+import { computeLiveMetrics } from "./liveMetrics.ts";
 import {
   findStationEntry,
   getActiveStationIds,
@@ -81,6 +83,7 @@ export function isLiveIneaMonitoringEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
   return (
+    ineaFeedApproved() &&
     env.FLOODSIM_ANA_MODE !== ANA_DEMO_MODE &&
     env.FLOODSIM_ANA_MODE !== "synthetic" &&
     env[LIVE_INEA_FEATURE_FLAG]?.trim().toLowerCase() === "true"
@@ -124,7 +127,7 @@ function parseStrictUtcIso(value: string): { iso: string; epochMs: number } | nu
     return null;
   }
   const epochMs = Date.parse(trimmed);
-  if (!Number.isFinite(epochMs)) return null;
+  if (!Number.isFinite(epochMs) || new Date(epochMs).toISOString().slice(0, 19) !== trimmed.slice(0, 19)) return null;
   return { iso: new Date(epochMs).toISOString(), epochMs };
 }
 
@@ -344,7 +347,7 @@ function filterSnapshotSubWindow(
       ...snapshot,
       rows: snapshot.rows.filter((row) => {
         const ms = Date.parse(`${row.measuredAt}Z`);
-        return Number.isFinite(ms) && newestClockMs - ms <= windowMs;
+        return Number.isFinite(ms) && newestClockMs - ms < windowMs;
       }),
     };
   }
@@ -352,7 +355,7 @@ function filterSnapshotSubWindow(
   return {
     ...snapshot,
     rows: snapshot.rows.filter(
-      (row) => referenceMs - Date.parse(row.measuredAt) <= windowMs,
+      (row) => referenceMs - Date.parse(row.measuredAt) < windowMs,
     ),
   };
 }
@@ -361,7 +364,7 @@ function hasLocalArchiveAvailable(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string | null {
   const mode = env.FLOODSIM_ANA_MODE;
-  if (mode !== "observed" && mode !== "synthetic") {
+  if (mode !== "synthetic") {
     return null;
   }
   const dir = resolveLocalDataDir(env);
@@ -424,8 +427,13 @@ export async function handleHydroObservationsRequest(
     const isArchiveRange =
       query.range === "7d" || query.range === "30d" || query.range === "custom";
 
+    if (env.FLOODSIM_ANA_MODE === "observed" &&
+        (isArchiveRange || !isProtectedPilot(env) || !permitsHydro(ANA_LIVE, "research"))) {
+      return {status: 403, headers: noStoreHeaders,
+        body: {classification: "observed", snapshot: null, status: "unavailable", error: "restricted"}};
+    }
     if (isArchiveRange) {
-      const localDataDir = hasLocalArchiveAvailable(env);
+      const localDataDir = env.FLOODSIM_ANA_MODE === "synthetic" ? hasLocalArchiveAvailable(env) : null;
       if (!localDataDir) {
         return {
           status: 503,
@@ -451,7 +459,7 @@ export async function handleHydroObservationsRequest(
           ? query.toIso
           : new Date(nowMs).toISOString();
 
-      const mode = env.FLOODSIM_ANA_MODE === "synthetic" ? "synthetic" : "observed";
+      const mode = "synthetic";
       const archiveResult = queryLocalArchiveWindow(localDataDir, {
         stationId: ANA_STATION_ID,
         fromIso,
@@ -544,10 +552,34 @@ export async function handleHydroObservationsRequest(
       } finally {
         await ownedPool?.end().catch(() => undefined);
       }
+    } else if (env.FLOODSIM_ANA_MODE === "observed") {
+      baseReading = {classification:"observed",status:"unavailable",snapshot:null};
     } else if (anaRuntimeCacheClassification(env) !== null) {
       baseReading = await readAnaRuntimeCache({ env, now });
     } else {
       baseReading = await readAnaSnapshot(anaSnapshotLocation(env), now, { env });
+    }
+
+    if (baseReading.classification === "observed" && baseReading.snapshot) {
+      const cutoff = now() - ANA_WINDOW_MS;
+      const raw = baseReading.snapshot;
+      if (!isAnaSnapshot(raw) || env.FLOODSIM_ANA_MODE !== "observed" || raw.sourceOffset !== "Z" ||
+          raw.classification !== "observed" || Date.parse(raw.retrievedAt) <= cutoff ||
+          Date.parse(raw.retrievedAt) > now()) {
+        baseReading = {classification:"observed",status:"unavailable",snapshot:null};
+      } else {
+        // Only the normalized stage projection leaves the collector. No original payload,
+        // candidate values, unpublished variables or records past the operational window.
+        const rows = raw.rows.filter(r => Date.parse(r.measuredAt) > cutoff)
+          .map(({measuredAt, updatedAt, stageM, conflict, unitOriginal, rawStageCm}) =>
+            ({measuredAt, updatedAt, stageM, conflict, unitOriginal, rawStageCm}));
+        baseReading = {classification:"observed",status:baseReading.status,
+          snapshot:{classification:"observed", stationId:ANA_STATION_ID, sourceOffset:"Z",
+            retrievedAt:raw.retrievedAt, cadenceMs:resolveAnaScheduleCadenceMs(env), rows,
+            quality:raw.quality && {duplicates:raw.quality.duplicates,revisions:raw.quality.revisions,
+              outOfOrder:raw.quality.outOfOrder},
+            parserVersion:raw.parserVersion==="ana-adotada-utc-v1" ? raw.parserVersion : undefined}};
+      }
     }
 
     if (baseReading.status === "unavailable" || !baseReading.snapshot) {
@@ -575,7 +607,7 @@ export async function handleHydroObservationsRequest(
         : baseReading.snapshot;
 
     const availableRanges = ["6h", "12h", "24h"];
-    if (hasLocalArchiveAvailable(env)) {
+    if (env.FLOODSIM_ANA_MODE === "synthetic" && hasLocalArchiveAvailable(env)) {
       availableRanges.push("7d", "30d", "custom");
     }
 
@@ -595,7 +627,10 @@ export async function handleHydroObservationsRequest(
 
     return {
       status: enriched.status === "unavailable" ? 503 : 200,
-      body: enriched,
+      body: {...enriched, attribution: ANA_ATTRIBUTION, stationName: ANA_STATION_NAME,
+        stationId: ANA_STATION_ID, canExport: false, crosswalkValidated: false,
+        // Keep the authorized reference for exact deltas even when it precedes the display window.
+        metrics: computeLiveMetrics(baseReading.snapshot, query.range === "6h" ? 6 : query.range === "12h" ? 12 : 24)},
       headers: noStoreHeaders,
     };
   }
@@ -625,37 +660,16 @@ export async function handleHydroObservationsRequest(
     };
   }
 
-  const observation = await hydroMonitoringService.getLatestObservation();
-
-  if (!validateHydroMonitoringResponse(observation)) {
-    return {
-      status: 502,
-      body: {
-        error: "invalid_observation_contract",
-        message:
-          "Falha interna de validação do contrato de observação hidrológica.",
-      },
-      headers: noStoreHeaders,
-    };
-  }
-
-  const httpStatus =
-    observation.status === "unavailable"
-      ? 503
-      : observation.status === "invalid"
-        ? 502
-        : 200;
-
-  const cacheControl =
-    httpStatus === 200 ? buildHydroCacheControlHeader(observation, now()) : "no-store";
-
+  // The public read surface must never start a provider request, even on cache miss.
   return {
-    status: httpStatus,
-    body: observation,
-    headers: {
-      "Cache-Control": cacheControl,
-      Vary: "Accept-Encoding",
+    status: 503,
+    body: {
+      provider: "inea", stationId: INEA_PADUA_STATION_ID, status: "unavailable",
+      error: "live_inea_disabled", latestStage: null, measuredAt: null, retrievedAt: null,
+      crosswalkValidated: false, timezoneConfirmed: false,
+      message: "Telemetria INEA aguardando confirmação de uso e de fuso.",
     },
+    headers: noStoreHeaders,
   };
 }
 
@@ -718,7 +732,14 @@ export function buildHydroDiagnosticsPayload(
     lastRunAtUtc: archiveStatus?.lastRunAtUtc ?? null,
     lastSuccessAtUtc: archiveStatus?.lastSuccessAtUtc ?? null,
     lastFailureAtUtc: archiveStatus?.lastFailureAtUtc ?? null,
-    lastErrorCode: archiveStatus?.lastErrorCode ?? null,
+    lastErrorCode: archiveStatus?.lastErrorCode ? "collection_failed" : null,
+    providers: {
+      ana: {stationId:ANA_STATION_ID, enabled:getActiveStationIds(env).includes(ANA_STATION_ID),
+        budgetBoundary:"UTC", live:mode==="observed" && isProtectedPilot(env) && env.FLOODSIM_ENABLE_ANA_UPDATER==="true"},
+      inea: {stationId:INEA_PADUA_STATION_ID, enabled:false, reason:"authorization_pending",
+        dailyQueryCap:0, dailyQueryCount:0},
+    },
+    countersSource: archiveStatus ? "local" : "not_queried",
     totalStoredObservations: archiveStatus?.totalStoredObservations ?? 0,
     localDataDirConfigured: localDataDir !== null,
     officialLinks: OFFICIAL_LINKS,

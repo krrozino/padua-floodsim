@@ -78,6 +78,8 @@ export interface AnaAdapterOptions {
   requestDeadlineMs?: number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   random?: () => number;
+  beforeDataAttempt?: () => Promise<void>;
+  onAuthenticationAttempt?: () => void;
 }
 
 export type AnaAdapterFn = ((
@@ -189,19 +191,17 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
 function parseRetryAfterMs(
   headerValue: string | null,
   nowMs: number,
-  capMs: number,
 ): number {
   if (!headerValue) return 0;
   const trimmed = headerValue.trim();
   if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
     const seconds = Number(trimmed);
-    if (!Number.isFinite(seconds) || seconds <= 0) return 0;
-    return Math.min(capMs, Math.round(seconds * 1000));
+    return Math.ceil(seconds * 1000);
   }
   const dateMs = Date.parse(trimmed);
   if (Number.isFinite(dateMs)) {
     const delta = dateMs - nowMs;
-    return delta > 0 ? Math.min(capMs, delta) : 0;
+    return Math.max(0, delta);
   }
   return 0;
 }
@@ -289,7 +289,7 @@ export function createAnaAdapter(options: AnaAdapterOptions): AnaAdapterFn {
       throw new Error("ANA response empty");
     }
     const reader = response.body.getReader();
-    const decoder = new TextDecoder();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
     let size = 0;
     let body = "";
     try {
@@ -300,7 +300,11 @@ export function createAnaAdapter(options: AnaAdapterOptions): AnaAdapterFn {
         if (size > ANA_MAX_BYTES) throw new Error("ANA response too large");
         body += decoder.decode(value, { stream: true });
       }
-      return JSON.parse(body + decoder.decode());
+      try {
+        return JSON.parse(body + decoder.decode());
+      } catch {
+        throw new Error("ANA JSON invalid");
+      }
     } finally {
       await reader.cancel().catch(() => undefined);
     }
@@ -312,6 +316,7 @@ export function createAnaAdapter(options: AnaAdapterOptions): AnaAdapterFn {
     signal: AbortSignal,
     deadlineMs: number,
     isAuthRequest: boolean,
+    overall: AbortSignal = signal,
   ): Promise<unknown> {
     assertAllowedAnaUrl(url);
 
@@ -320,15 +325,30 @@ export function createAnaAdapter(options: AnaAdapterOptions): AnaAdapterFn {
         throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
       }
 
-      const response = await fetcher(url, {
-        headers,
-        signal,
-        cache: "no-store",
-        redirect: "error",
-      });
-
-      if (response.ok) {
-        return readLimitedJson(response);
+      const expDelay = Math.min(retryMaxMs, retryBaseMs * 2 ** attempt);
+      const jitter = Math.round(expDelay * 0.5 * Math.min(1, Math.max(0, randomFn())));
+      const backoffMs = Math.min(retryMaxMs, expDelay + jitter);
+      if (isAuthRequest) options.onAuthenticationAttempt?.();
+      else await options.beforeDataAttempt?.();
+      signal.throwIfAborted();
+      if (now() >= deadlineMs) throw new DOMException("ANA deadline", "TimeoutError");
+      let response: Response;
+      try {
+        response = await fetcher(url, {
+          headers,
+          signal,
+          cache: "no-store",
+          redirect: "error",
+        });
+        if (response.ok) return await readLimitedJson(response);
+      } catch (error) {
+        if (!isAuthRequest && error instanceof Error && error.name === "TimeoutError" && !overall.aborted &&
+            attempt < maxRetries && backoffMs < deadlineMs - now()) {
+          signal = overall;
+          await sleepFn(backoffMs, signal);
+          continue;
+        }
+        throw error;
       }
 
       const status = response.status;
@@ -350,14 +370,11 @@ export function createAnaAdapter(options: AnaAdapterOptions): AnaAdapterFn {
       }
 
       if (isRetryableStatus(status) && attempt < maxRetries) {
-        const expDelay = Math.min(retryMaxMs, retryBaseMs * 2 ** attempt);
-        const jitter = Math.round(expDelay * 0.5 * Math.min(1, Math.max(0, randomFn())));
-        const backoffMs = Math.min(retryMaxMs, expDelay + jitter);
-        const retryAfterMs = parseRetryAfterMs(retryAfterHeader, now(), retryAfterCapMs);
-        const waitMs = Math.min(retryAfterCapMs, Math.max(backoffMs, retryAfterMs));
+        // Never shorten a provider cooldown. Leave the cycle when it cannot fit.
+        const retryAfterMs = parseRetryAfterMs(retryAfterHeader, now());
+        const waitMs = Math.max(backoffMs, retryAfterMs);
         const remainingBudget = deadlineMs - now();
-
-        if (waitMs < remainingBudget && !signal.aborted) {
+        if (retryAfterMs <= retryAfterCapMs && waitMs < remainingBudget && !signal.aborted) {
           await sleepFn(waitMs, signal);
           continue;
         }
@@ -432,7 +449,10 @@ export function createAnaAdapter(options: AnaAdapterOptions): AnaAdapterFn {
       }
       const searchDate = searchDateInput ?? saoPauloDate.format(new Date(now()));
 
-      const signal = AbortSignal.timeout(timeoutMs);
+      // Authentication and data share one initial timer. A timed-out data read
+      // may use only the remaining global deadline for a budgeted retry.
+      const overall = AbortSignal.timeout(requestDeadlineMs);
+      const signal = AbortSignal.any([overall, AbortSignal.timeout(timeoutMs)]);
       const deadlineMs = now() + requestDeadlineMs;
 
       const endpointPath =
@@ -455,6 +475,7 @@ export function createAnaAdapter(options: AnaAdapterOptions): AnaAdapterFn {
           signal,
           deadlineMs,
           false,
+          overall,
         );
         return {
           payload,
@@ -481,6 +502,7 @@ export function createAnaAdapter(options: AnaAdapterOptions): AnaAdapterFn {
               signal,
               deadlineMs,
               false,
+              overall,
             );
             return {
               payload,

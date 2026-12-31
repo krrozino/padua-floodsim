@@ -97,6 +97,41 @@ interface ParsedXmlRow {
   signature: string;
 }
 
+function validStationEnvelope(xml: string) {
+  if (!xml.startsWith("<estacao ") || !xml.endsWith("</estacao>") ||
+      /<!|<\?|\uFFFD|&(?!amp;|lt;|gt;|quot;|apos;)/u.test(xml)) return false;
+  const stack: string[] = [];
+  let roots = 0;
+  let groups = 0;
+  let last = 0;
+  const fields = new Set<string>();
+  for (const match of xml.matchAll(/<(\/?)([a-zA-Z_][\w.-]*)([^<>]*)>/g)) {
+    const content = xml.slice(last, match.index);
+    if (content.includes("<") || (!stack.length && content.trim())) return false;
+    last = match.index + match[0].length;
+    const [,closing,name,attrs] = match;
+    if (closing) {
+      if (attrs.trim() || stack.pop() !== name) return false;
+      continue;
+    }
+    if (attrs.trim() && !/^(?:\s+\w+\s*=\s*(?:"[^"]*"|'[^']*'))+\s*$/.test(attrs)) return false;
+    const parent = stack.at(-1);
+    if (!parent && name!=="estacao") return false;
+    if (name==="estacao" && (++roots>1 || (attrs.match(/\bcodigo\s*=/g)?.length !== 1))) return false;
+    if (name==="dados_ultimos_10_dias" && (++groups>1 || parent!=="estacao")) return false;
+    if (name==="registro") {
+      if (parent!=="dados_ultimos_10_dias") return false;
+      fields.clear();
+    } else if (parent==="registro") {
+      if (fields.has(name)) return false;
+      fields.add(name);
+    }
+    if (stack.length>=4) return false;
+    stack.push(name);
+  }
+  return stack.length===0 && roots===1 && groups===1 && last===xml.length;
+}
+
 function decodeXmlText(value: string): string {
   return value
     .replaceAll("&amp;", "&")
@@ -152,7 +187,7 @@ function buildNonOperationalResponse(args: {
 }): HydroMonitoringResponse {
   return {
     schemaVersion: "1.0",
-    classification: "observed",
+    classification: "synthetic",
     status: args.status,
     provider: "inea",
     institution: INEA_INSTITUTION,
@@ -179,12 +214,12 @@ function buildNonOperationalResponse(args: {
     rainfall: [],
     qualityFlags: args.qualityFlags,
     message: args.message,
-    scientificDisclaimer: INEA_SCIENTIFIC_DISCLAIMER,
+    scientificDisclaimer: "Teste sintético do formato INEA. Fuso definido exclusivamente pela fixture.",
   };
 }
 
 /**
- * Pure, deterministic parser and normalizer for the INEA station XML export (`21304212020.xml`).
+ * Offline synthetic parser and normalizer for the INEA station XML export (`21304212020.xml`).
  * Separated from network acquisition so all edge cases are reproducibly testable offline.
  */
 export function parseIneaStationXml(
@@ -202,8 +237,12 @@ export function parseIneaStationXml(
   const sourceUrl = options.sourceUrl ?? INEA_PADUA_XML_URL;
   const publicPageUrl = options.publicPageUrl ?? INEA_PADUA_PUBLIC_PAGE_URL;
 
-  const trimmedXml = xml.trim();
-  if (!trimmedXml) {
+  // This restricted grammar is ONLY for the offline fixture, with its specified -03:00 clock.
+  // The archive importer has a separate clock. No inferred clock for live INEA.
+  const trimmedXml = xml.trim().replace(/<!--[^]*?-->/g, "").trim()
+    .replace(/^<\?xml\s+version=["']1\.0["'](?:\s+encoding=["']utf-8["'])?\s*\?>/i, "").trim();
+  if (Buffer.byteLength(xml)>2*1024*1024 || expectedStationId!==INEA_PADUA_STATION_ID ||
+      !validStationEnvelope(trimmedXml)) {
     return buildNonOperationalResponse({
       status: "invalid",
       retrievedAtIso,
@@ -537,7 +576,7 @@ export function parseIneaStationXml(
         addFlag(globalFlags, "duplicate");
       }
       return {
-        classification: "observed",
+        classification: "synthetic",
         provider: "inea",
         stationId: expectedStationId,
         sensorId: `${expectedStationId}-plu-${rain.window}`,
@@ -559,10 +598,10 @@ export function parseIneaStationXml(
   const status = freshness.status;
   const message =
     status === "fresh"
-      ? "Leitura oficial observada e atualizada dentro da janela operacional do INEA."
+      ? "Amostra sintética dentro da janela de teste."
       : fellBackToOlderValidStage
         ? "Leitura mais recente de nível ausente (Dado Nulo); exibindo última medição válida anterior como desatualizada."
-        : `Última leitura observada há ${freshness.ageMinutes} min (acima da janela de ${staleAfterMinutes} min).`;
+        : `Última amostra sintética há ${freshness.ageMinutes} min (acima da janela de ${staleAfterMinutes} min).`;
 
   const stationMeta = {
     ...buildStationMetadata(sourceUrl, publicPageUrl),
@@ -571,7 +610,7 @@ export function parseIneaStationXml(
 
   return {
     schemaVersion: "1.0",
-    classification: "observed",
+    classification: "synthetic",
     status,
     provider: "inea",
     institution: INEA_INSTITUTION,
@@ -593,7 +632,7 @@ export function parseIneaStationXml(
       cacheTtlSeconds: INEA_FRESHNESS_POLICY.cacheTtlSeconds,
     },
     latestStage: {
-      classification: "observed",
+      classification: "synthetic",
       provider: "inea",
       institution: INEA_INSTITUTION,
       stationId: expectedStationId,
@@ -618,6 +657,6 @@ export function parseIneaStationXml(
     rainfall,
     qualityFlags: stageFlags,
     message,
-    scientificDisclaimer: INEA_SCIENTIFIC_DISCLAIMER,
+    scientificDisclaimer: "Teste sintético do formato INEA. Fuso definido exclusivamente pela fixture.",
   };
 }

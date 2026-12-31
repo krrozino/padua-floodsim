@@ -163,6 +163,9 @@ test("busca local opera apenas sobre campos públicos e normaliza acentos", () =
 test("capacidade server-side de acervo local falha fechado na Vercel ou sem diretório configurado", () => {
   assert.equal(isLocalHistoricalArchiveEnabled({}), false);
   assert.equal(isLocalHistoricalArchiveEnabled({ FLOODSIM_LOCAL_HYDRO_DATA_DIR: "   " }), false);
+  assert.equal(isLocalHistoricalArchiveEnabled({
+    VERCEL_TARGET_ENV:"preview", FLOODSIM_LOCAL_HYDRO_DATA_DIR:"D:/local/data",
+  }), false);
   assert.equal(
     isLocalHistoricalArchiveEnabled({
       VERCEL: "1",

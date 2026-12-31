@@ -9,7 +9,7 @@ import {
   exportHydrographSeries,
   type ExportProvenanceInput,
 } from "../../../lib/history/exportFormats.ts";
-import { prepareHydrograph } from "../../../lib/history/hydrographCore.ts";
+import { prepareHydrograph, prepareSyntheticAnaHydrograph } from "../../../lib/history/hydrographCore.ts";
 import {
   handleLocalSeriesRequest,
   loadLocalHistoricalSeries,
@@ -39,15 +39,8 @@ describe("Authorized hydrograph exports (Markdown, CSV, JSON, Metadata)", () => 
       { timestampUtc: "2023-01-08T10:15:00Z", stageCm: 405, rainMm: 0.5, qualityFlag: "valid" as const },
       { timestampUtc: "2023-01-08T10:30:00Z", stageCm: 410, rainMm: 0, qualityFlag: "adjusted" as const },
     ];
-    const station = {
-      stationId: "RHN-58790002" as const,
-      stationName: "Santo Antônio de Pádua II",
-      nativeStageUnit: "cm" as const,
-      nominalCadenceMinutes: 15,
-      retrospectiveThresholds: [],
-    };
-    const forward = prepareHydrograph(raw, station);
-    const reversed = prepareHydrograph([...raw].reverse(), station);
+    const forward = prepareSyntheticAnaHydrograph(raw);
+    const reversed = prepareSyntheticAnaHydrograph([...raw].reverse());
 
     for (const format of ["markdown", "csv", "json", "metadata"] as const) {
       const outA = exportHydrographSeries(forward, SYNTHETIC_PROVENANCE, format);
@@ -202,6 +195,16 @@ describe("Local historical loader, gated API route, and academic-test isolation"
     assert.equal(ready.datumContinuityVerified, false);
     assert.equal(ready.hydrograph.points.length, 2);
     assert.equal(ready.hydrograph.maxPoint.stageCm, 428);
+    const env = { FLOODSIM_LOCAL_HYDRO_DATA_DIR: tmpDir };
+    const request = (stationId: string) => handleLocalSeriesRequest(
+      new URLSearchParams({eventId:"HIST-2023-01-08",stationId}), env, {manifestPath},
+    );
+    const projected = await request("RHN-58790002");
+    assert.equal(projected.status, 200);
+    assert.doesNotMatch(JSON.stringify(projected.body), /"rainMm":1\.4/);
+    for (const other of ["RHN-58788600", "RHN-58770000", "INEA-213042120"]) {
+      assert.equal((await request(other)).status, 403);
+    }
 
     const ineaBlocked = await loadLocalHistoricalSeries({
       eventId: "HIST-2026-02-25",

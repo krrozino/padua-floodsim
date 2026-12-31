@@ -7,21 +7,21 @@ import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
 import {
   ANA_POLL_MS,
+  ANA_SCHEDULE_CADENCE_MS,
   ANA_STATION_ID,
-  ANA_UNCONFIRMED_OFFSET,
-  isAnaOffset,
   type AnaEndpointKind,
   type AnaMode,
   type AnaSnapshot,
 } from "../lib/hydro/anaContract.ts";
 import {
   createPostgresAnaSharedStore,
-  ensureAnaPostgresSchema,
+  ANA_MAINTENANCE_SCOPE,
   resolveAnaSharedPostgresConfig,
   type PgPoolOrClient,
 } from "../lib/hydro/anaPostgresStore.ts";
-import { AnaBudgetExhaustedError, resolveAnaDailyQueryCap } from "../lib/hydro/anaScheduleCoordinator.ts";
-import { normalizeAnaSeries } from "../lib/hydro/anaSeries.ts";
+import { AnaBudgetExhaustedError, AnaSharedStoreUnavailableError, resolveAnaDailyQueryCap } from "../lib/hydro/anaScheduleCoordinator.ts";
+import { assertAnaCollectionApproved } from "../lib/hydro/hydroRights.ts";
+import { normalizeAnaSeries, resolveAnaTelemetryOffset } from "../lib/hydro/anaSeries.ts";
 import { runAnaSharedCollection } from "../lib/hydro/anaSharedCollector.ts";
 import { createSqliteAnaSharedStore, resolveAnaSharedStorePath } from "../lib/hydro/anaSharedStore.ts";
 import {
@@ -43,7 +43,6 @@ import {
 import { createLocalSealedSessionStore } from "../lib/hydro/localSessionStore.ts";
 import {
   AnaHttpError,
-  createAnaAdapter,
   redactAnaSecrets,
 } from "../lib/hydro/providers/anaAdapter.ts";
 
@@ -426,10 +425,15 @@ export async function runCollectorCli(
       throw new Error("Configure FLOODSIM_LOCAL_DATA_DIR ou --data-dir para usar --start.");
     }
     if (opts.observed) {
-      const offset = env.FLOODSIM_ANA_SOURCE_OFFSET;
+      assertAnaCollectionApproved(env);
+      resolveAnaTelemetryOffset(env.FLOODSIM_ANA_SOURCE_OFFSET);
+      if (!sharedPostgresConfig || !opts.dataDir || !env.FLOODSIM_ANA_SESSION_SECRET?.trim()) {
+        throw new Error("Modo observado exige PostgreSQL, FLOODSIM_LOCAL_DATA_DIR e sessão selada.");
+      }
+      if (opts.searchDate) throw new Error("Consulta histórica bloqueada no coletor de 24 horas.");
       const identifier = env.FLOODSIM_ANA_IDENTIFIER;
       const password = env.FLOODSIM_ANA_PASSWORD;
-      if (!isAnaOffset(offset) || !identifier || !password || env.FLOODSIM_ENABLE_ANA_UPDATER !== "true") {
+      if (!identifier || !password || env.FLOODSIM_ENABLE_ANA_UPDATER !== "true") {
         throw new Error("Atualizador ANA desativado ou sem configuração operacional verificada.");
       }
     } else {
@@ -449,7 +453,15 @@ export async function runCollectorCli(
         ownedPool?.on("error", () => {
           // Pool idle errors are surfaced on active queries as AnaSharedStoreUnavailableError.
         });
-        await ensureAnaPostgresSchema(pgClient);
+        // Fail before creating a PID or entering a loop. Only the maintenance
+        // command can migrate a database, including a synthetic test database.
+        const binding = await pgClient.query<{meta_value:string}>(
+          "SELECT meta_value FROM ana_collector_meta WHERE meta_key = $1", [ANA_MAINTENANCE_SCOPE],
+        ).catch(() => { throw new AnaSharedStoreUnavailableError(); });
+        const expected = `ana:${ANA_STATION_ID}:${opts.observed ? "observed" : "synthetic"}`;
+        if (binding.rows.length !== 1 || binding.rows[0].meta_value !== expected) {
+          throw new AnaSharedStoreUnavailableError("ANA archive scope not confirmed");
+        }
         store = createPostgresAnaSharedStore({ client: pgClient, now });
       } else {
         store = createSqliteAnaSharedStore({ path: sharedStorePath!, now });
@@ -460,7 +472,10 @@ export async function runCollectorCli(
     }
     const cap = resolveAnaDailyQueryCap(env);
     const fixturePath = env.FLOODSIM_ANA_SYNTHETIC_FIXTURE?.trim();
-    const sleepTotal = opts.synthetic && opts.start ? opts.cadenceMs : ANA_POLL_MS;
+    const sleepTotal = opts.observed ? Math.max(ANA_SCHEDULE_CADENCE_MS, opts.cadenceMs)
+      : opts.start ? opts.cadenceMs : ANA_POLL_MS;
+    const sessionStore = opts.observed && opts.dataDir ?
+      createLocalSealedSessionStore(opts.dataDir, { env, now }) : undefined;
     let pidFilePath: string | null = null;
     let stopFilePath: string | null = null;
     let stopRequested = false;
@@ -504,6 +519,8 @@ export async function runCollectorCli(
             const result = await runAnaSharedCollection({
               executionId: randomUUID(),
               classification: "observed",
+              sessionStore,
+              officialCadenceMs: sleepTotal,
               store,
               env,
               now,
@@ -578,6 +595,40 @@ export async function runCollectorCli(
     }
   }
 
+  if (opts.status && sharedPostgresConfig) {
+    const mode = opts.synthetic ? "synthetic" : opts.observed ? "observed" : env.FLOODSIM_ANA_MODE;
+    if ((mode !== "observed" && mode !== "synthetic") || (opts.synthetic && opts.observed)) {
+      throw new Error("Informe um único modo para o diagnóstico PostgreSQL.");
+    }
+    if (mode === "observed") assertAnaCollectionApproved(env);
+    const pool = overrides?.postgresClient ? null : new Pool(sharedPostgresConfig);
+    pool?.on("error", () => {});
+    try {
+      const db = createPostgresAnaSharedStore({ client: overrides?.postgresClient ?? pool!, now });
+      const status = await db.getStatus(utcDateKey(now()), resolveAnaDailyQueryCap(env), mode);
+      const reading = await db.readLatestSnapshot(mode);
+      const lastMeasuredAt = reading.snapshot?.rows.find(row => row.stageM !== null)?.measuredAt;
+      const retrieved = reading.snapshot?.retrievedAt;
+      // Never print raw observations, execution IDs, connection details or provider messages.
+      console.log(JSON.stringify({
+        stationId: ANA_STATION_ID, mode, persistence: "postgresql", utcDate: status.utcDate,
+        collectorStatus: status.collectorStatus, lastRunAtUtc: status.lastRunAtUtc,
+        lastSuccessAtUtc: status.lastSuccessAtUtc, lastFailureAtUtc: status.lastFailureAtUtc,
+        lastErrorCode: status.lastErrorCode && /^(?:http_[0-9]{3}|budget_exhausted|lease_lost|storage_unavailable|timeout|collection_failed)$/.test(status.lastErrorCode)
+          ? status.lastErrorCode : null,
+        durationMs: status.durationMs, dailyQueryCap: status.dailyQueryCap,
+        dailyQueryCount: status.dailyQueryCount, remaining: status.remaining,
+        authAttempts: status.authAttempts, lastIngest: status.lastIngest,
+        snapshotStatus: reading.status, lastRetrievedAt: retrieved ?? null,
+        lastMeasuredAt: lastMeasuredAt ?? null, snapshotAgeMs: retrieved ? now() - Date.parse(retrieved) : null,
+        rowsInWindow: reading.snapshot?.rows.length ?? 0,
+      }, null, 2));
+      return 0;
+    } finally {
+      await pool?.end().catch(() => undefined);
+    }
+  }
+
   if (opts.status) {
     const statusObj = await runStatusCommand(opts, env);
     console.log(JSON.stringify(statusObj, null, 2));
@@ -617,88 +668,24 @@ export async function runCollectorCli(
   const cycleState: {
     payloadJson: string | null;
     snapshot: AnaSnapshot | null;
-    budgetBlocked: boolean;
   } = {
     payloadJson: null,
     snapshot: null,
-    budgetBlocked: false,
   };
 
-  const identifier = env.FLOODSIM_ANA_IDENTIFIER;
-  const password = env.FLOODSIM_ANA_PASSWORD;
-  const offset = env.FLOODSIM_ANA_SOURCE_OFFSET || ANA_UNCONFIRMED_OFFSET;
-
-  let collect: () => Promise<AnaSnapshot>;
-  if (opts.synthetic) {
-    collect = async () => {
-      if (opts.failure) throw new Error("Falha sintética");
-      const snapshot = createAnaSyntheticSnapshot(new Date(now()), {
-        delayMinutes: opts.stale ? 90 : 0,
-        empty: opts.empty,
-        cadenceMs: isLocalCadenceMode ? effectiveCadenceMs : undefined,
-      });
-      cycleState.payloadJson = JSON.stringify(snapshot);
-      cycleState.snapshot = snapshot;
-      return snapshot;
-    };
-  } else {
-    if (
-      !isAnaOffset(offset) ||
-      !identifier ||
-      !password ||
-      env.FLOODSIM_ENABLE_ANA_UPDATER !== "true"
-    ) {
-      throw new Error(
-        "Atualizador ANA desativado ou sem configuração operacional verificada.",
-      );
-    }
-    const sessionStore = opts.dataDir
-      ? createLocalSealedSessionStore(opts.dataDir, { env, now })
-      : undefined;
-    const adapter = createAnaAdapter({
-      identifier,
-      password,
-      fetcher: overrides?.fetcher,
-      now,
-      sessionStore,
-      endpointKind: opts.endpointKind,
-      searchDate: opts.searchDate,
-      reauthOn401: true,
+  // Observed samples must never reach the legacy unbounded local archive.
+  if (!opts.synthetic || classification !== "synthetic") throw new Error("Synthetic mode required");
+  const collect = async () => {
+    if (opts.failure) throw new Error("Falha sintética");
+    const snapshot = createAnaSyntheticSnapshot(new Date(now()), {
+      delayMinutes: opts.stale ? 90 : 0,
+      empty: opts.empty,
+      cadenceMs: isLocalCadenceMode ? effectiveCadenceMs : undefined,
     });
-
-    collect = async () => {
-      if (archive) {
-        const budget = archive.incrementDailyQueryCount(
-          utcDateKey(now()),
-          ANA_STATION_ID,
-          ANA_MAX_DAILY_QUERIES,
-        );
-        if (!budget.allowed) {
-          cycleState.budgetBlocked = true;
-          throw new Error("ANA daily query budget exhausted (96/day)");
-        }
-      }
-      const { payload, metadata } = await adapter.fetchWithMetadata();
-      cycleState.payloadJson = JSON.stringify(payload);
-      const normalized = normalizeAnaSeries(
-        payload,
-        new Date(now()),
-        offset,
-        "observed",
-        {
-          endpointKind: metadata.endpointKind,
-          stationId: metadata.stationId,
-        },
-      );
-      const snapshot: AnaSnapshot = {
-        ...normalized,
-        endpointKind: metadata.endpointKind,
-        ...(isLocalCadenceMode ? { cadenceMs: effectiveCadenceMs } : {}),
-      };
-      cycleState.snapshot = snapshot;
-      return snapshot;
-    };
-  }
+    cycleState.payloadJson = JSON.stringify(snapshot);
+    cycleState.snapshot = snapshot;
+    return snapshot;
+  };
 
   const updater = createAnaUpdater({
     path,
@@ -714,7 +701,6 @@ export async function runCollectorCli(
     const startedAtUtc = new Date(now()).toISOString();
     cycleState.payloadJson = null;
     cycleState.snapshot = null;
-    cycleState.budgetBlocked = false;
 
     try {
       const result = await updater.refresh();
@@ -744,22 +730,6 @@ export async function runCollectorCli(
       return { ok: true, exitCode: 0 };
     } catch (error) {
       const finishedAtUtc = new Date(now()).toISOString();
-      if (cycleState.budgetBlocked) {
-        archive?.recordRun({
-          runId: randomUUID(),
-          stationId: ANA_STATION_ID,
-          startedAtUtc,
-          finishedAtUtc,
-          mode: classification as AnaMode,
-          status: "budget_exhausted",
-          httpStatus: null,
-          rowCount: 0,
-          errorCode: "BUDGET_EXHAUSTED",
-        });
-        console.log(`Snapshot ANA (${classification}): skipped`);
-        return { ok: true, exitCode: 0 };
-      }
-
       const { code, httpStatus } = classifyErrorCode(error);
       archive?.recordRun({
         runId: randomUUID(),
@@ -775,7 +745,6 @@ export async function runCollectorCli(
 
       const safeErrMsg = redactAnaSecrets(
         error instanceof Error ? error.message : String(error),
-        [identifier, password],
       );
       console.error(
         `Falha ao atualizar snapshot ANA (${code}: ${safeErrMsg}). O último snapshot válido foi preservado.`,

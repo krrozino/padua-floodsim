@@ -1,0 +1,355 @@
+.selection {
+  display: grid;
+  gap: 10px;
+  margin: 20px 0 16px;
+  color: var(--navy);
+  font-size: 13px;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.bar > span {
+  font-size: 12px;
+}
+
+.stations {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  gap: 12px;
+}
+
+.station {
+  display: grid;
+  grid-template-rows: auto auto auto auto 1fr auto;
+  min-width: 0;
+  gap: 5px;
+  padding: 16px 18px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--muted);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.station[aria-pressed="true"] {
+  border-color: var(--blue);
+  background: #f6faff;
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+
+.station:hover {
+  border-color: var(--blue);
+}
+
+.station:focus-visible,
+.explain summary:focus-visible {
+  outline: 3px solid var(--navy);
+  outline-offset: 3px;
+}
+
+.station strong,
+.headline {
+  color: var(--navy);
+}
+
+.name {
+  font-size: 17px;
+}
+
+.headline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  align-items: baseline;
+}
+
+.headline b {
+  font-size: 28px;
+  letter-spacing: -.025em;
+  color: var(--blue);
+}
+
+.note {
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 0;
+  color: #475569;
+}
+
+.station .note {
+  align-self: end;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+  margin-top: 2px;
+}
+
+.panel {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel :global(.hydro-station-title) {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -.015em;
+  line-height: 1.25;
+  margin: 14px 0 4px;
+}
+
+.panel :global(.hydro-station-meta) {
+  line-height: 1.5;
+}
+
+.panel :global(.river-grid) {
+  grid-template-columns: repeat(auto-fit, minmax(min(142px, 100%), 1fr));
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.panel :global(.river-grid) > div:first-child {
+  background: #f0f7ff;
+}
+
+.panel :global(.river-grid) > div:first-child strong {
+  display: block;
+  color: #154d9e;
+  font-size: 26px;
+  letter-spacing: -.02em;
+  line-height: 1.15;
+}
+
+.panel :global(.river-grid) :is(small, span),
+.panel :global(.rio-agora-metric-box) span {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #475569;
+}
+
+.panel :global(.river-grid) time {
+  color: var(--navy);
+}
+
+.panel :global(.river-grid) > div:nth-child(2) small:first-of-type {
+  font-weight: 600;
+}
+
+.panel :global(.rio-agora-metrics-grid) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  line-height: 1.4;
+}
+
+.panel :global(.rio-agora-metric-box) strong {
+  font-size: 14px;
+}
+
+.panel [data-variation] {
+  background: white;
+}
+
+.quality,
+.secondary {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  line-height: 1.5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.quality {
+  border-left: 3px solid #0284c7;
+  background: #f0f9ff;
+  color: #075985;
+  padding: 7px 10px;
+  border-radius: 0 6px 6px 0;
+}
+
+.quality[data-partial="true"] {
+  border-color: #d97706;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.secondary {
+  margin-top: 2px;
+  color: #475569;
+}
+
+.chartHeading {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 12px;
+  line-height: 1.4;
+  font-size: 13px;
+  color: #475569;
+}
+
+.chartHeading strong {
+  font-size: 15px;
+  color: var(--navy);
+}
+
+.panel :global(.rio-agora-chart-legend),
+.panel :global(.rio-agora-range-hint),
+.panel :global(.rio-agora-tooltip) small,
+.chartHelp,
+.attribution {
+  font-size: 12px;
+  color: #475569;
+  line-height: 1.5;
+}
+
+.chartHelp,
+.attribution {
+  margin: 8px 0 0;
+}
+
+.panel :global(.rio-agora-tooltip) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  font-size: 14px;
+  line-height: 1.4;
+  gap: 3px 10px;
+}
+
+.panel :global(.rio-agora-tooltip) :nth-child(even) {
+  text-align: right;
+}
+
+.panel :global(.rio-agora-tooltip) span {
+  font-weight: 700;
+  color: #154d9e;
+}
+
+.references {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  width: 100%;
+}
+
+.panel :global(.rio-agora-range-btn),
+.panel :global(.rio-agora-zoom-btn) {
+  min-width: 36px;
+}
+
+.panel :global(.rio-agora-chart-panel),
+.panel :is(button, input, summary, [tabindex]),
+.station {
+  scroll-margin-block: 88px 20px;
+}
+
+@container (max-width: 535px) {
+  .panel :global(.rio-agora-metrics-grid) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .panel :global(.rio-agora-metric-box):last-of-type,
+  .panel :global(.rio-agora-metric-box):nth-child(3):not([data-variation]) {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 425px) {
+  .panel :global(.river-grid) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .panel :global(.river-grid) > div:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .panel :global(.rio-agora-tooltip) {
+    grid-template-columns: 1fr;
+  }
+
+  .panel :global(.rio-agora-tooltip) :nth-child(even) {
+    text-align: left;
+  }
+}
+
+@container (max-width: 255px) {
+  .panel :global(.river-grid),
+  .panel :global(.rio-agora-metrics-grid) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.panel :global(.rio-agora-custom-form) :is(label, input) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.panel :global(.ana-stage-table) table {
+  table-layout: fixed;
+  font-size: 13px;
+}
+
+.panel :global(.ana-stage-table) th {
+  position: sticky;
+  top: 0;
+  background: white;
+}
+
+.panel :global(.ana-stage-table) th:first-child {
+  width: 39%;
+}
+
+.panel :global(.ana-stage-table) th:nth-child(2) {
+  width: 25%;
+}
+
+.explain {
+  margin: 12px 0 0;
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.explain summary {
+  color: var(--blue);
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.explain p {
+  margin: 6px 0 0;
+}
+
+@media (min-width: 1040px) {
+  .layout:global(.monitoring-layout) {
+    grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .station {
+    padding: 12px;
+  }
+
+  .selection,
+  .stations {
+    gap: 8px;
+  }
+
+  .headline b {
+    font-size: 24px;
+  }
+
+  .panel :global(.rio-agora-chart-panel),
+  .panel :is(button, input, summary, [tabindex]),
+  .station {
+    scroll-margin-top: 216px;
+  }
+}

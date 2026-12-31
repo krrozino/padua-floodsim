@@ -12,6 +12,14 @@ import { createAnaAdapter } from "../../../lib/hydro/providers/anaAdapter.ts";
 
 const BASE_TIME = Date.parse("2026-06-01T15:06:00.000Z");
 
+test("an inaccessible SQLite store is unavailable without leaking local paths", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ana-unreadable-"));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const env = {FLOODSIM_ANA_MODE:"synthetic", FLOODSIM_ANA_SHARED_STORE_PATH:dir};
+  const reading = await readAnaSnapshot(anaSnapshotLocation(env), () => BASE_TIME, {env});
+  assert.deepEqual(reading, {classification:"synthetic", status:"unavailable", snapshot:null});
+});
+
 function series(items: unknown[]) { return { status: "OK", code: 200, items }; }
 function reading(minute: string, cota: string | null, updatedAt = "12:05:00.0", status = "0") {
   return {
@@ -47,7 +55,7 @@ test("the read-only ANA demo builds a 24-hour synthetic series with a valid zero
   };
   assert.equal(anaSnapshotLocation(env).path, null);
   assert.equal(isLiveIneaMonitoringEnabled(env), false);
-  assert.equal(isLiveIneaMonitoringEnabled({ FLOODSIM_ENABLE_LIVE_INEA: "true" }), true);
+  assert.equal(isLiveIneaMonitoringEnabled({ FLOODSIM_ENABLE_LIVE_INEA: "true" }), false);
   assert.equal(isLiveIneaMonitoringEnabled({
     FLOODSIM_ANA_MODE: "synthetic", FLOODSIM_ENABLE_LIVE_INEA: "true",
   }), false);
@@ -242,7 +250,7 @@ test("unconfirmed ANA source offset preserves source clock, separates UTC consul
     reading("00", "125.5", "12:04:00.0"),
     reading("15", "0", "12:18:00.0"),
   ]);
-  const snapshot = normalizeAnaSeries(payload, new Date(BASE_TIME), "unconfirmed", "observed");
+  const snapshot = normalizeAnaSeries(payload, new Date(BASE_TIME), "unconfirmed", "observed", {endpointKind: "detalhada"});
   assert.equal(snapshot.sourceOffset, "unconfirmed");
   assert.equal(snapshot.retrievedAt, "2026-06-01T15:06:00.000Z");
   assert.equal(snapshot.rows[0].measuredAt, "2026-06-01T12:15:00.000");
@@ -283,7 +291,7 @@ test("ANA empty official envelope normalizes safely and keeps INEA disabled by d
   });
 
   const payload = await adapter();
-  const snapshot = normalizeAnaSeries(payload, new Date(BASE_TIME), "-03:00", "observed");
+  const snapshot = normalizeAnaSeries(payload, new Date(BASE_TIME), "Z", "observed");
   assert.equal(snapshot.stationId, "58790002");
   assert.equal(snapshot.classification, "observed");
   assert.deepEqual(snapshot.rows, []);

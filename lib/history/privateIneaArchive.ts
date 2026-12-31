@@ -89,6 +89,7 @@ export interface PrivateIneaArchiveResponse {
   readonly crosswalkValidated: false;
   readonly clockNote: string;
   readonly unresolvedCount: number;
+  readonly yearMismatchCount: number | null;
   readonly coverage: { readonly first: string; readonly last: string };
   readonly date: string;
   readonly verification: PrivateIneaVerificationFilter;
@@ -105,6 +106,7 @@ export interface PrivateIneaDatabaseEntry {
   readonly clockNote: string;
   readonly classification: PrivateIneaClassification;
   readonly unresolvedCount: number;
+  readonly yearMismatchCount: number | null;
   readonly coverage: { readonly first: string; readonly last: string };
   readonly db: DatabaseSync;
   readonly queryDayRows: (
@@ -144,11 +146,32 @@ function inferVerificationState(
   origin: string | null,
   explicitState?: string | null,
 ): "verified" | "unverified" {
+  const tag = (quality ?? origin ?? "").toLowerCase();
+  if (["suspeito", "invalidado", "ausente"].includes(tag)) return "unverified";
   if (explicitState === "verified" || explicitState === "unverified") {
     return explicitState;
   }
-  const tag = (quality ?? origin ?? "").toLowerCase();
   return tag === "ajustado" || tag === "consolidado" ? "verified" : "unverified";
+}
+
+/** Keep the importer's audit separate from the count of excluded UTC timestamps. */
+export function recordedYearMismatches(sheets: string | undefined): number | null {
+  if (!sheets) return null;
+  try {
+    const report = JSON.parse(sheets);
+    if (!report || typeof report !== "object" || Array.isArray(report)) return null;
+    const items = Object.values(report) as {year_mismatch?: number}[];
+    if (!items.length) return null;
+    let count = 0;
+    for (const item of items) {
+      const n = item?.year_mismatch;
+      if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) return null;
+      count += n;
+    }
+    return Number.isSafeInteger(count) ? count : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function openPrivateIneaArchiveSet(options: {
@@ -260,6 +283,7 @@ export async function openPrivateIneaArchiveSet(options: {
           clockNote: spec.clockNote,
           classification,
           unresolvedCount: Number(unresolvedRow?.count ?? 0),
+          yearMismatchCount: recordedYearMismatches(provenance.sheets),
           coverage: { first: coverage.first, last: coverage.last },
           db,
           queryDayRows(startUtc, endUtc, verification) {
@@ -286,7 +310,8 @@ export async function openPrivateIneaArchiveSet(options: {
                   ? "unverified"
                   : inferVerificationState(row.quality, row.origin, row.verification_state),
             }));
-            if (verification === "all") return mapped;
+            // Reject truncated days even if applying a filter would hide the overflow.
+            if (mapped.length > 512 || verification === "all") return mapped;
             return mapped.filter((row) => row.verificationState === verification);
           },
         });
@@ -315,13 +340,15 @@ export function summarizePrivateIneaDay(rows: readonly PrivateIneaRow[]): Privat
 
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
-    if (row.verificationState === "verified") verifiedRows += 1;
+    const verified = !row.conflict &&
+      inferVerificationState(row.quality, row.origin, row.verificationState) === "verified";
+    if (verified) verifiedRows += 1;
     else unverifiedRows += 1;
     if (row.conflict > 0) conflictRows += 1;
     const effective = row.corrected ?? row.raw;
     if (effective === null) {
       missingLevelRows += 1;
-    } else {
+    } else if (verified && Number.isFinite(effective) && effective >= 0) {
       minStageCm = minStageCm === null ? effective : Math.min(minStageCm, effective);
       maxStageCm = maxStageCm === null ? effective : Math.max(maxStageCm, effective);
     }
@@ -426,6 +453,7 @@ export function queryPrivateIneaArchive(
       crosswalkValidated: false,
       clockNote: entry.clockNote,
       unresolvedCount: entry.unresolvedCount,
+      yearMismatchCount: entry.yearMismatchCount,
       coverage: entry.coverage,
       date,
       verification: verificationParam,

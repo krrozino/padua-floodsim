@@ -439,11 +439,11 @@ describe("5-station operational registry (inactive by default, crosswalkValidate
     );
     assert.equal(
       isStationEnabled("58790002", { FLOODSIM_ANA_MODE: "observed" }),
-      true,
+      false,
     );
     assert.equal(
       isStationEnabled("213042120", { FLOODSIM_ENABLE_LIVE_INEA: "true" }),
-      true,
+      false,
     );
     assert.equal(
       isStationEnabled("213042120", {

@@ -251,7 +251,7 @@ describe("HTTP query protection and shared CDN cache policy", () => {
     );
   });
 
-  it("keeps live INEA collector disabled by default until FLOODSIM_ENABLE_LIVE_INEA=true", async () => {
+  it("keeps live INEA collector disabled even when the legacy flag is enabled", async () => {
     assert.equal(isLiveIneaMonitoringEnabled({}), false);
     assert.equal(
       isLiveIneaMonitoringEnabled({ FLOODSIM_ENABLE_LIVE_INEA: "false" }),
@@ -263,7 +263,7 @@ describe("HTTP query protection and shared CDN cache policy", () => {
     );
     assert.equal(
       isLiveIneaMonitoringEnabled({ FLOODSIM_ENABLE_LIVE_INEA: "true" }),
-      true,
+      false,
     );
 
     let fetchCalls = 0;
@@ -285,7 +285,7 @@ describe("HTTP query protection and shared CDN cache policy", () => {
     assert.equal(res.status, "unavailable");
     assert.equal(res.publishedAt, null);
     assert.equal(res.observationState, "source_unavailable");
-    assert.equal(res.timezoneConfirmed, true);
+    assert.equal(res.timezoneConfirmed, false);
     assert.equal(res.latestStage, null);
     assert.match(res.message, /em homologação/i);
     assert.equal(buildHydroCacheControlHeader(res), "no-store");

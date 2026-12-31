@@ -87,6 +87,7 @@ test("Private INEA archive loader enforces synthetic opt-in, guide clock rules, 
       assert.equal(pre2015.body.crosswalkValidated, false);
       assert.equal(pre2015.body.anaFluCrossReference, "58774000");
       assert.equal(pre2015.body.unresolvedCount, 1); // 2013-02-16T23:45:00 local_dst_ambiguous
+      assert.equal(pre2015.body.yearMismatchCount, 0);
       assert.equal(pre2015.body.rows.length, 1);
       assert.equal(pre2015.body.rows[0].time, "2013-07-10T15:00:00Z");
       assert.equal(pre2015.body.rows[0].clockRule, "local_brt_to_utc");

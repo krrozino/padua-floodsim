@@ -38,7 +38,7 @@ export interface HydroCoordinates {
 }
 
 export interface StageObservationRecord {
-  classification: "observed";
+  classification: "observed" | "synthetic";
   provider: HydroProviderId;
   institution: string;
   stationId: string;
@@ -61,7 +61,7 @@ export interface StageObservationRecord {
 }
 
 export interface RainObservationRecord {
-  classification: "observed";
+  classification: "observed" | "synthetic";
   provider: HydroProviderId;
   stationId: string;
   sensorId: string;
@@ -86,7 +86,7 @@ export interface ObservedStageTrend {
 
 export interface HydroMonitoringResponse {
   schemaVersion: "1.0";
-  classification: "observed";
+  classification: "observed" | "synthetic";
   status: HydroObservationStatus;
   provider: HydroProviderId;
   institution: string;
@@ -189,7 +189,7 @@ function isValidGaugeReference(value: unknown): value is HydroGaugeReference {
 function isValidRainRecord(value: unknown): value is RainObservationRecord {
   if (!isRecord(value)) return false;
   return (
-    value.classification === "observed" &&
+    (value.classification === "observed" || value.classification === "synthetic") &&
     value.provider === "inea" &&
     isNonEmptyString(value.stationId) &&
     isNonEmptyString(value.sensorId) &&
@@ -221,7 +221,7 @@ export function validateHydroMonitoringResponse(
 ): value is HydroMonitoringResponse {
   if (!isRecord(value)) return false;
   if (value.schemaVersion !== "1.0") return false;
-  if (value.classification !== "observed") return false;
+  if (value.classification !== "observed" && value.classification !== "synthetic") return false;
   if (typeof value.status !== "string" || !VALID_STATUSES.has(value.status)) {
     return false;
   }
@@ -293,7 +293,7 @@ export function validateHydroMonitoringResponse(
     return false;
   }
 
-  if (!Array.isArray(value.rainfall) || !value.rainfall.every(isValidRainRecord)) {
+  if (!Array.isArray(value.rainfall) || !value.rainfall.every(r => isValidRainRecord(r) && r.classification === value.classification && r.stationId === "213042120")) {
     return false;
   }
 
@@ -319,7 +319,8 @@ export function validateHydroMonitoringResponse(
   if (!isRecord(value.latestStage)) return false;
   const stage = value.latestStage;
   if (
-    stage.classification !== "observed" ||
+    stage.classification !== value.classification || stage.stationId !== value.station.stationId ||
+    stage.stationId !== "213042120" ||
     stage.provider !== "inea" ||
     !isNonEmptyString(stage.institution) ||
     !isNonEmptyString(stage.stationId) ||

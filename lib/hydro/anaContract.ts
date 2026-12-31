@@ -8,6 +8,7 @@ import {
 export const ANA_STATION_ID = "58790002";
 export const ANA_STATION_NAME = "Santo Antônio de Pádua II";
 export const ANA_SOURCE = "ANA HidroWebService";
+export const ANA_ATTRIBUTION = "ANA — Agência Nacional de Águas e Saneamento Básico / HidroWeb";
 export const ANA_DISPLAY_ZONE = "America/Sao_Paulo";
 export const ANA_UNCONFIRMED_OFFSET = "unconfirmed";
 export const ANA_DEMO_MODE = "demo";
@@ -60,6 +61,10 @@ export interface AnaRainfallSummary {
 }
 
 export interface AnaStage {
+  /** Only retained inside the authorized operational window. */
+  originalMeasuredAt?: string;
+  originalUpdatedAt?: string | null;
+  originalStage?: string | number | null;
   measuredAt: string;
   updatedAt: string | null;
   stageM: number | null;
@@ -71,6 +76,8 @@ export interface AnaStage {
 }
 
 export interface AnaSnapshot {
+  parserVersion?: string;
+  quality?: { duplicates: number; revisions: number; outOfOrder: boolean };
   classification: AnaMode;
   stationId: typeof ANA_STATION_ID;
   sourceOffset: string;
@@ -102,6 +109,16 @@ export function isAnaOffset(value: unknown): value is string {
     (typeof value === "string" && /^(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/.test(value));
 }
 
+function validRain(r: AnaRainfallSummary | undefined | null, unconfirmed: boolean) {
+  return r == null || (r.unitOriginal === "mm" && typeof r.coverageKnown === "boolean" &&
+    (r.rainMm === null || (Number.isFinite(r.rainMm) && r.rainMm >= 0)) &&
+    (r.windowMinutes === null || (Number.isFinite(r.windowMinutes) && r.windowMinutes > 0)) &&
+    isOptionalTimestamp(r.measuredAt, unconfirmed) &&
+    (r.qualityFlags === undefined || (Array.isArray(r.qualityFlags) &&
+      r.qualityFlags.every(f => typeof f === "string") &&
+      (r.rainMm === null || !r.qualityFlags.includes("conflicting_rainfall")))));
+}
+
 function isOptionalTimestamp(value: unknown, unconfirmed: boolean): boolean {
   if (value === undefined || value === null) return true;
   if (isUtcIsoTimestamp(value)) return true;
@@ -109,6 +126,12 @@ function isOptionalTimestamp(value: unknown, unconfirmed: boolean): boolean {
 }
 
 export function isAnaSnapshot(value: unknown): value is AnaSnapshot {
+  return validSnapshot(value, null);
+}
+
+type ArchiveBounds = { from: number; to: number };
+
+function validSnapshot(value: unknown, archive: ArchiveBounds | null): value is AnaSnapshot {
   if (!value || typeof value !== "object") return false;
   const snapshot = value as Partial<AnaSnapshot>;
   if (
@@ -116,10 +139,11 @@ export function isAnaSnapshot(value: unknown): value is AnaSnapshot {
     snapshot.stationId !== ANA_STATION_ID ||
     !isAnaOffset(snapshot.sourceOffset) ||
     !isUtcIsoTimestamp(snapshot.retrievedAt) ||
-    !Array.isArray(snapshot.rows) || snapshot.rows.length > ANA_MAX_ROWS
+    !Array.isArray(snapshot.rows) || snapshot.rows.length > (archive ? 4000 : ANA_MAX_ROWS)
   ) return false;
 
   const unconfirmed = snapshot.sourceOffset === ANA_UNCONFIRMED_OFFSET;
+  if (archive && (snapshot.classification !== "synthetic" || unconfirmed || !snapshot.rows.length)) return false;
   if (!isOptionalTimestamp(snapshot.publishedAt, unconfirmed)) return false;
   if (
     snapshot.endpointKind !== undefined &&
@@ -130,7 +154,16 @@ export function isAnaSnapshot(value: unknown): value is AnaSnapshot {
     snapshot.cadenceMs !== undefined &&
     (typeof snapshot.cadenceMs !== "number" || !Number.isFinite(snapshot.cadenceMs) || snapshot.cadenceMs <= 0)
   ) return false;
-  if (snapshot.conflicts !== undefined && !Array.isArray(snapshot.conflicts)) return false;
+  if (!validRain(snapshot.rainfall,unconfirmed)) return false;
+  if (snapshot.quality !== undefined && (!snapshot.quality ||
+      typeof snapshot.quality.outOfOrder !== "boolean" ||
+      ![snapshot.quality.duplicates,snapshot.quality.revisions].every(n => Number.isSafeInteger(n) && n>=0))) return false;
+  if (snapshot.conflicts !== undefined && (!Array.isArray(snapshot.conflicts) ||
+      snapshot.conflicts.length>ANA_MAX_ROWS ||
+      snapshot.conflicts.some(c=>!c || !c.measuredAt || !isOptionalTimestamp(c.measuredAt,unconfirmed) ||
+        !Array.isArray(c.candidates) || c.candidates.length>ANA_MAX_ROWS ||
+        c.candidates.some(r=>!r || !isOptionalTimestamp(r.updatedAt,unconfirmed) ||
+          (r.stageM!==null && !Number.isFinite(r.stageM)))))) return false;
 
   const retrievedAt = Date.parse(snapshot.retrievedAt);
   let previous = Infinity;
@@ -169,7 +202,8 @@ export function isAnaSnapshot(value: unknown): value is AnaSnapshot {
       return false;
     }
     const timestamp = Date.parse(measuredAt);
-    if (timestamp > retrievedAt || timestamp < retrievedAt - ANA_WINDOW_MS || timestamp >= previous) {
+    if (timestamp > retrievedAt || timestamp < (archive?.from ?? retrievedAt - ANA_WINDOW_MS) ||
+        (archive && timestamp > archive.to) || timestamp >= previous) {
       return false;
     }
     previous = timestamp;
@@ -178,6 +212,39 @@ export function isAnaSnapshot(value: unknown): value is AnaSnapshot {
 }
 
 export function isAnaReading(value: unknown): value is AnaReading {
+  return validReading(value, null);
+}
+
+/** Local synthetic archive only. Never relax the 24 h operational projection. */
+export function isSyntheticArchiveReading(
+  value: unknown,
+  range: "7d" | "30d" | "custom",
+  referenceMs: number,
+  customFrom?: string,
+  customTo?: string,
+): value is AnaReading {
+  if (!Number.isFinite(referenceMs)) return false;
+  let from: number;
+  let to: number;
+  if (range === "custom") {
+    if (!isUtcIsoTimestamp(customFrom) || !isUtcIsoTimestamp(customTo)) return false;
+    from = Date.parse(customFrom);
+    to = Date.parse(customTo);
+    if (to <= from || to - from > 30 * ANA_WINDOW_MS) return false;
+  } else if (range === "7d" || range === "30d") {
+    to = referenceMs;
+    from = to - (range === "7d" ? 7 : 30) * ANA_WINDOW_MS;
+  } else {
+    return false;
+  }
+  return validReading(value, {from, to}) && value.classification === "synthetic" &&
+    value.status !== "unavailable" && value.timezoneConfirmed === true &&
+    value.crosswalkValidated === false && value.availableRanges?.includes(range) === true &&
+    !!value.snapshot && Date.parse(value.snapshot.retrievedAt) <= referenceMs &&
+    value.snapshot.rows.some(row => row.stageM !== null && !row.conflict);
+}
+
+function validReading(value: unknown, archive: ArchiveBounds | null): value is AnaReading {
   if (!value || typeof value !== "object") return false;
   const {
     status,
@@ -199,8 +266,9 @@ export function isAnaReading(value: unknown): value is AnaReading {
     availableRanges !== undefined &&
     (!Array.isArray(availableRanges) || !availableRanges.every((r) => typeof r === "string"))
   ) return false;
-  if (publishedAt !== undefined && publishedAt !== null && typeof publishedAt !== "string") return false;
+  const unconfirmed = snapshot?.sourceOffset === ANA_UNCONFIRMED_OFFSET;
+  if (!isOptionalTimestamp(publishedAt,unconfirmed) || !validRain((value as AnaReading).rainfall,unconfirmed)) return false;
   if (snapshot === null) return status === "unavailable";
   return (status === "fresh" || status === "stale" || status === "unavailable") &&
-    isAnaSnapshot(snapshot) && snapshot.classification === classification;
+    validSnapshot(snapshot, archive) && snapshot.classification === classification;
 }

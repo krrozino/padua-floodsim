@@ -16,6 +16,8 @@ import {
   type TimestampConflict,
 } from "./hydrographCore.ts";
 import { parseHistoricalUtcIso } from "./normalize.ts";
+import { permitsHydro } from "../hydro/hydroRights.ts";
+import { isLocalHistoricalArchiveEnabled } from "./localArchiveCapability.ts";
 
 interface RunManifestProcessedEntry {
   readonly relative_path: string;
@@ -36,6 +38,7 @@ export type LocalHistoricalSeriesResult =
       readonly sourceFile: string;
       readonly sourceSha256: string;
       readonly classification: "processed";
+      readonly canExport: false;
       readonly crosswalkValidated: false;
       readonly datumContinuityVerified: false;
       readonly hydrograph: Extract<PreparedHydrographResult, { status: "ready" }>;
@@ -62,6 +65,7 @@ export interface LoadLocalHistoricalSeriesOptions {
   readonly stationId: string;
   readonly localDataDir?: string;
   readonly manifestPath?: string;
+  readonly browserProjection?: true;
 }
 
 const STATION_CSV_RELATIVE_PATHS: Readonly<
@@ -70,7 +74,6 @@ const STATION_CSV_RELATIVE_PATHS: Readonly<
   "RHN-58790002": "data/processed/hydrology/58790002_normalized.csv",
   "RHN-58788600": "data/processed/hydrology/58788600_normalized.csv",
   "RHN-58770000": "data/processed/hydrology/58770000_normalized.csv",
-  "INEA-213042120": "data/processed/hydrology/INEA-213042120_normalized.csv",
 };
 
 const ALIGNED_HOURLY_RELATIVE_PATH =
@@ -221,7 +224,7 @@ function mapCsvQualityFlagsToHydrographFlag(
   ) {
     return "suspect";
   }
-  if (tokens.some((t) => t.includes("adjusted"))) {
+  if (tokens.some((t) => t.includes("adjusted") || t === "revised")) {
     return "adjusted";
   }
   return "valid";
@@ -245,6 +248,7 @@ async function streamStationWindowFromCsv(
   filePath: string,
   windowStartMs: number,
   windowEndMs: number,
+  stationId: HistoricalStationId,
 ): Promise<RawHydrographPoint[]> {
   const stream = createReadStream(/*turbopackIgnore: true*/ filePath, {
     encoding: "utf8",
@@ -256,16 +260,19 @@ async function streamStationWindowFromCsv(
     epochMs: number;
     stageCm: number | null;
     qualityFlag: RawHydrographPoint["qualityFlag"];
+    unresolved: boolean;
   }[] = [];
-  const rainByEpoch = new Map<
-    number,
-    { rainMm: number | null; conflicting: boolean }
-  >();
+  const rainByEpoch = new Map<number, number | null>();
+  const dischargeByEpoch = new Map<number, number | null>();
 
   let colVariable = -1;
   let colUtc = -1;
   let colValue = -1;
   let colFlags = -1;
+  let colUnit = -1;
+  let colStation = -1;
+  let colProvider = -1;
+  let colClassification = -1;
   let isHeader = true;
 
   try {
@@ -278,14 +285,18 @@ async function streamStationWindowFromCsv(
         colUtc = fields.indexOf("timestamp_utc_iso");
         colValue = fields.indexOf("value_normalized");
         colFlags = fields.indexOf("quality_flags");
-        if (colVariable < 0 || colUtc < 0 || colValue < 0 || colFlags < 0) {
+        colStation = fields.indexOf("station_id");
+        colUnit = fields.indexOf("unit_normalized");
+        colProvider = fields.indexOf("provider");
+        colClassification = fields.indexOf("classification");
+        if ([colVariable, colUtc, colValue, colFlags, colStation, colUnit, colProvider, colClassification].includes(-1)) {
           throw new Error("CSV schema invalid");
         }
         continue;
       }
 
       const variable = fields[colVariable];
-      if (variable !== "stage_cm" && variable !== "rainfall_mm") continue;
+      if (variable !== "stage_cm" && variable !== "rainfall_mm" && variable !== "discharge_m3s") continue;
 
       const utcRaw = fields[colUtc];
       const epochMs = parseHistoricalUtcIso(utcRaw);
@@ -293,8 +304,14 @@ async function streamStationWindowFromCsv(
         continue;
       }
 
-      const rawValue = fields[colValue];
+      const unit = variable === "stage_cm" ? "cm" : variable === "rainfall_mm" ? "mm" : "m3/s";
+      if (fields[colStation] !== stationId.slice(4) || fields[colUnit] !== unit ||
+          fields[colProvider] !== "ANA_RHN_SOAP" || fields[colClassification] !== "observed") {
+        throw new Error("CSV station, provenance or unit mismatch");
+      }
+      const rawValue = fields[colValue]?.trim();
       const rawFlags = fields[colFlags] ?? "";
+      const unresolved = rawFlags.includes("duplicate_conflict");
       const numValue =
         rawValue === "" || rawValue === undefined ? null : Number(rawValue);
       const validNum =
@@ -309,6 +326,7 @@ async function streamStationWindowFromCsv(
             epochMs,
             stageCm: null,
             qualityFlag: "missing",
+            unresolved,
           });
         } else {
           stageRows.push({
@@ -316,23 +334,14 @@ async function streamStationWindowFromCsv(
             epochMs,
             stageCm: validNum,
             qualityFlag: mapCsvQualityFlagsToHydrographFlag(rawFlags),
+            unresolved,
           });
         }
       } else {
-        const hasConflictFlag = rawFlags.includes("conflicting_rainfall");
-        const existing = rainByEpoch.get(epochMs);
-        if (!existing) {
-          rainByEpoch.set(epochMs, {
-            rainMm: hasConflictFlag ? null : validNum,
-            conflicting: hasConflictFlag,
-          });
-        } else if (
-          hasConflictFlag ||
-          existing.conflicting ||
-          existing.rainMm !== validNum
-        ) {
-          rainByEpoch.set(epochMs, { rainMm: null, conflicting: true });
-        }
+        const values = variable === "rainfall_mm" ? rainByEpoch : dischargeByEpoch;
+        const conflicting = unresolved || rawFlags.includes("conflicting") ||
+          (values.has(epochMs) && values.get(epochMs) !== validNum);
+        values.set(epochMs, conflicting ? null : validNum);
       }
     }
   } finally {
@@ -341,11 +350,12 @@ async function streamStationWindowFromCsv(
   }
 
   return stageRows.map((row) => {
-    const rain = rainByEpoch.get(row.epochMs);
     return {
       timestampUtc: row.timestampUtc,
       stageCm: row.stageCm,
-      rainMm: rain && !rain.conflicting ? rain.rainMm : null,
+      rainMm: rainByEpoch.get(row.epochMs) ?? null,
+      dischargeM3s: dischargeByEpoch.get(row.epochMs) ?? null,
+      unresolved: row.unresolved,
       qualityFlag: row.qualityFlag,
     };
   });
@@ -388,7 +398,7 @@ export async function loadLocalHistoricalSeries(
     );
   }
 
-  if (observation.seriesAvailability === "blocked_authorization") {
+  if (!typedStationId.startsWith("RHN-") || observation.seriesAvailability === "blocked_authorization") {
     return unavailableResult(
       eventId,
       stationId,
@@ -416,7 +426,7 @@ export async function loadLocalHistoricalSeries(
   }
 
   const isHostedServerless = Boolean(
-    process.env.VERCEL?.trim() || process.env.VERCEL_ENV?.trim(),
+    process.env.VERCEL?.trim() || process.env.VERCEL_ENV?.trim() || process.env.VERCEL_TARGET_ENV?.trim(),
   );
   if (isHostedServerless) {
     return unavailableResult(
@@ -514,18 +524,31 @@ export async function loadLocalHistoricalSeries(
     }
   }
 
-  const rawPoints = await streamStationWindowFromCsv(
-    csvFilePath,
-    windowStartMs,
-    windowEndMs,
-  );
+  let rawPoints: RawHydrographPoint[];
+  try {
+    rawPoints = await streamStationWindowFromCsv(csvFilePath, windowStartMs, windowEndMs, typedStationId);
+  } catch {
+    return unavailableResult(eventId, stationId, "manifest_integrity_failed",
+      "Não foi possível verificar a estrutura, estação, procedência e unidades do arquivo processado.");
+  }
 
+  // Remove unrelated variables before building segments, extrema and conflict records.
+  if (options.browserProjection) {
+    const scope = { provider: "ana", dataset: "historical", stationId: typedStationId.slice(4) } as const;
+    const rain = permitsHydro({ ...scope, variable: "rain" }, "research");
+    const flow = permitsHydro({ ...scope, variable: "flow" }, "research");
+    rawPoints = rawPoints.map(row => ({
+      ...row,
+      rainMm: rain ? row.rainMm : null,
+      dischargeM3s: flow ? row.dischargeM3s : null,
+    }));
+  }
   const prepared = prepareHydrograph(rawPoints, {
     stationId: station.id,
     stationName: station.shortName,
     nativeStageUnit: station.nativeStageUnit,
     nominalCadenceMinutes: station.nominalCadenceMinutes,
-    retrospectiveThresholds: station.retrospectiveThresholds,
+    retrospectiveThresholds: station.retrospectiveThresholds.map((item) => ({...item, stationId: station.id})),
   });
 
   if (prepared.status !== "ready") {
@@ -542,9 +565,10 @@ export async function loadLocalHistoricalSeries(
     status: "ready",
     eventId,
     stationId: typedStationId,
-    sourceFile: manifestEntry.relative_path,
+    sourceFile: path.basename(manifestEntry.relative_path),
     sourceSha256: manifestEntry.sha256,
     classification: "processed",
+    canExport: false,
     crosswalkValidated: false,
     datumContinuityVerified: false,
     hydrograph: prepared,
@@ -594,7 +618,7 @@ export async function loadAlignedHourlyWindow(options: {
   }
 
   const isHostedServerless = Boolean(
-    process.env.VERCEL?.trim() || process.env.VERCEL_ENV?.trim(),
+    process.env.VERCEL?.trim() || process.env.VERCEL_ENV?.trim() || process.env.VERCEL_TARGET_ENV?.trim(),
   );
   if (isHostedServerless) {
     return {
@@ -761,7 +785,8 @@ export async function handleLocalSeriesRequest(
     };
   }
 
-  if (Boolean(env.VERCEL?.trim() || env.VERCEL_ENV?.trim())) {
+  const localDataDir = env.FLOODSIM_LOCAL_HYDRO_DATA_DIR;
+  if (!isLocalHistoricalArchiveEnabled(env)) {
     return {
       status: 503,
       headers: LOCAL_SERIES_NO_STORE_HEADERS,
@@ -772,25 +797,18 @@ export async function handleLocalSeriesRequest(
         reasonCode: "blocked_local_data",
         crosswalkValidated: false,
         message:
-          "BLOCKED_LOCAL_DATA: leitura de séries históricas em diretório local está desativada no ambiente serverless hospedado.",
+          "Série local indisponível neste ambiente.",
       },
     };
   }
 
-  const localDataDir = env.FLOODSIM_LOCAL_HYDRO_DATA_DIR;
-  if (!localDataDir || localDataDir.trim().length === 0) {
+  if (!stationId.startsWith("RHN-") || !permitsHydro({
+    provider: "ana", dataset: "historical", stationId: stationId.slice(4), variable: "stage",
+  }, "research")) {
     return {
-      status: 503,
+      status: 403,
       headers: LOCAL_SERIES_NO_STORE_HEADERS,
-      body: {
-        status: "unavailable",
-        eventId,
-        stationId,
-        reasonCode: "blocked_local_data",
-        crosswalkValidated: false,
-        message:
-          "BLOCKED_LOCAL_DATA: FLOODSIM_LOCAL_HYDRO_DATA_DIR não está configurado neste ambiente.",
-      },
+      body: unavailableResult(eventId, stationId, "blocked_authorization", "Consulta não autorizada para esta estação."),
     };
   }
 
@@ -799,6 +817,7 @@ export async function handleLocalSeriesRequest(
     stationId,
     localDataDir,
     manifestPath: options?.manifestPath,
+    browserProjection: true,
   });
 
   if (result.status === "ready") {

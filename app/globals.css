@@ -127,6 +127,8 @@ a {
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
+.topnav .nav-short { display: none; }
+
 .topnav .nav-btn:hover {
   background: #f1f5f9;
   color: var(--navy);
@@ -2576,6 +2578,11 @@ a {
 }
 
 @media (max-width: 520px) {
+  .platform-root .topbar {
+    padding: 8px 10px 6px;
+    gap: 6px;
+  }
+  .platform-root .brand { margin-left: 4px; }
   .brand-mark {
     width: 38px;
     height: 38px;
@@ -2584,13 +2591,21 @@ a {
   .brand h1 {
     font-size: 18px;
   }
-  .topnav {
+  .platform-root .topnav {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 2px;
   }
-  .topnav .nav-btn {
-    padding: 8px 6px;
+  .platform-root .nav-full { display: none; }
+  .platform-root .nav-short {
+    display: grid;
+    justify-items: center;
+    gap: 3px;
+  }
+  .platform-root .topnav .nav-btn {
+    padding: 4px 0;
+    min-height: 48px;
+    min-width: 0;
     font-size: 12px;
     text-align: center;
   }
@@ -3808,7 +3823,7 @@ a {
   }
   .history-event-card,
   .history-detail-header h3 {
-    scroll-margin-top: 210px;
+    scroll-margin-top: 124px;
   }
   .history-mobile-jump-meta {
     min-width: 0;

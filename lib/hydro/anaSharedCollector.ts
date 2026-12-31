@@ -1,13 +1,15 @@
-import { ANA_POLL_MS, ANA_STATION_ID, isAnaOffset, type AnaMode, type AnaSnapshot } from "./anaContract.ts";
+import { ANA_POLL_MS, ANA_SCHEDULE_CADENCE_MS, ANA_STATION_ID, type AnaMode, type AnaSnapshot } from "./anaContract.ts";
 import {
+  ANA_MAX_DAILY_QUERIES,
   AnaBudgetExhaustedError,
   AnaLeaseLostError,
   AnaSharedStoreUnavailableError,
   resolveAnaDailyQueryCap,
   type AnaSharedMeasurementStore,
 } from "./anaScheduleCoordinator.ts";
-import { normalizeAnaSeries } from "./anaSeries.ts";
-import { createAnaAdapter } from "./providers/anaAdapter.ts";
+import { assertAnaCollectionApproved } from "./hydroRights.ts";
+import { normalizeAnaSeries, resolveAnaTelemetryOffset } from "./anaSeries.ts";
+import { createAnaAdapter, AnaHttpError, type AnaSessionStore } from "./providers/anaAdapter.ts";
 
 export interface AnaSharedCollectionResult {
   status: "saved" | "skipped_cadence" | "skipped_lease" | "skipped_empty";
@@ -26,11 +28,13 @@ export async function runAnaSharedCollection(options: {
   leaseTtlMs?: number;
   dailyQueryCap?: number;
   fetcher?: typeof fetch;
+  sessionStore?: AnaSessionStore;
   collectSnapshot?: () => Promise<AnaSnapshot>;
 }): Promise<AnaSharedCollectionResult> {
   const env = options.env ?? process.env;
   const now = options.now ?? Date.now;
-  const officialCadenceMs = options.officialCadenceMs ?? ANA_POLL_MS;
+  const officialCadenceMs = options.officialCadenceMs ??
+    (options.classification === "observed" ? ANA_SCHEDULE_CADENCE_MS : ANA_POLL_MS);
   const leaseTtlMs = options.leaseTtlMs ?? 60_000;
   const store = options.store;
 
@@ -42,8 +46,18 @@ export async function runAnaSharedCollection(options: {
     throw new Error("ANA observed updater is disabled");
   }
 
+  if (options.classification === "observed") {
+    assertAnaCollectionApproved(env);
+    if (officialCadenceMs < ANA_SCHEDULE_CADENCE_MS || !Number.isSafeInteger(officialCadenceMs)) {
+      throw new Error("ANA observed cadence must be at least 15 minutes");
+    }
+    if (!store.applyRetention) throw new Error("ANA observed mode requires PostgreSQL retention");
+    resolveAnaTelemetryOffset(env.FLOODSIM_ANA_SOURCE_OFFSET);
+  } else if (!options.collectSnapshot) {
+    throw new Error("Synthetic collection requires an inert source");
+  }
   const cap = options.dailyQueryCap ?? resolveAnaDailyQueryCap(env);
-  const utcDate = new Date(now()).toISOString().slice(0, 10);
+  if (!Number.isInteger(cap) || cap < 1 || cap > ANA_MAX_DAILY_QUERIES) throw new Error("ANA invalid budget");
   const channelKey = `${options.classification}:${ANA_STATION_ID}`;
 
   const lease = await store.acquireLease({
@@ -61,14 +75,24 @@ export async function runAnaSharedCollection(options: {
   let outcome: "ok" | "error" | "budget_exhausted" = "error";
   let errorCode: string | null = null;
   let reservedCount: number | undefined;
-  let releaseError: unknown = null;
+  let authAttempts = 0;
+  let reservationFailure: unknown;
 
   try {
+    await store.applyRetention?.(options.classification);
+    const utcDay = () => new Date(now()).toISOString().slice(0, 10);
     const beforeDataRequest = async () => {
-      const reservation = await store.reserveDataQuery(utcDate, cap, options.classification);
-      reservedCount = reservation.count;
-      if (!reservation.allowed) {
-        throw new AnaBudgetExhaustedError(reservation.count, reservation.cap);
+      try {
+        const day = utcDay();
+        const reservation = await store.reserveDataQuery(day, cap, options.classification, {
+          channelKey, executionId: options.executionId,
+        });
+        reservedCount = reservation.count;
+        if (!reservation.allowed) throw new AnaBudgetExhaustedError(reservation.count, reservation.cap);
+        if (utcDay() !== day) throw new AnaSharedStoreUnavailableError("ANA UTC day changed during reservation");
+      } catch (error) {
+        reservationFailure = error;
+        throw error;
       }
     };
 
@@ -80,25 +104,43 @@ export async function runAnaSharedCollection(options: {
         return customCollect();
       };
     } else {
-      const offset = env.FLOODSIM_ANA_SOURCE_OFFSET;
+      const offset = resolveAnaTelemetryOffset(env.FLOODSIM_ANA_SOURCE_OFFSET);
       const identifier = env.FLOODSIM_ANA_IDENTIFIER;
       const password = env.FLOODSIM_ANA_PASSWORD;
-      if (!isAnaOffset(offset) || !identifier || !password) {
+      if (!options.sessionStore || !identifier || !password) {
         throw new Error("ANA observed configuration incomplete");
       }
+      const status = await store.getStatus(utcDay(), cap, options.classification);
+      if (status.dailyQueryCount >= cap) throw new AnaBudgetExhaustedError(status.dailyQueryCount, cap);
       const fetchSeries = createAnaAdapter({
+        beforeDataAttempt: beforeDataRequest,
+        onAuthenticationAttempt: () => {
+          if (reservedCount !== undefined && reservedCount >= cap) {
+            reservationFailure = new AnaBudgetExhaustedError(reservedCount, cap);
+            throw reservationFailure;
+          }
+          authAttempts++;
+        },
+        sessionStore: options.sessionStore,
+        reauthOn401: true,
         identifier,
         password,
         fetcher: options.fetcher,
         now,
       });
       collect = async () => {
-        await beforeDataRequest();
-        return normalizeAnaSeries(await fetchSeries(), new Date(now()), offset, "observed");
+        return normalizeAnaSeries(await fetchSeries(), new Date(now()), offset, "observed", { endpointKind: "adotada" });
       };
     }
 
-    const snapshot = await collect();
+    const collected = await collect();
+    // The ANA grant currently covers only stage. Do not pass rain summaries
+    // to storage, even if a valid response contains additional sensors.
+    const snapshot = { ...collected };
+    if (options.classification === "observed") delete snapshot.rainfall;
+    if (snapshot.classification !== options.classification || snapshot.stationId !== ANA_STATION_ID) {
+      throw new Error("ANA collection channel mismatch");
+    }
     const persisted = await store.saveSnapshot(snapshot, {
       channelKey,
       executionId: options.executionId,
@@ -110,13 +152,17 @@ export async function runAnaSharedCollection(options: {
       dailyCap: cap,
       savedRows: persisted.savedRows,
     };
-  } catch (error) {
+  } catch (caught) {
+    const error = reservationFailure ?? caught;
     if (error instanceof AnaBudgetExhaustedError) {
       outcome = "budget_exhausted";
       errorCode = "budget_exhausted";
     } else {
       outcome = "error";
-      errorCode = error instanceof Error ? error.message : "unknown_error";
+      errorCode = error instanceof AnaHttpError ? `http_${error.status}`
+        : error instanceof AnaLeaseLostError ? "lease_lost"
+        : error instanceof AnaSharedStoreUnavailableError ? "storage_unavailable"
+        : error instanceof Error && error.name === "TimeoutError" ? "timeout" : "collection_failed";
     }
     throw error;
   } finally {
@@ -126,12 +172,10 @@ export async function runAnaSharedCollection(options: {
         executionId: options.executionId,
         outcome,
         errorCode,
+        authAttempts,
       });
     } catch (err) {
-      releaseError = err;
-    }
-    if (outcome === "ok" && releaseError instanceof AnaLeaseLostError) {
-      throw releaseError;
+      if (outcome === "ok") throw err;
     }
   }
 }

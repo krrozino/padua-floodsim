@@ -1,4 +1,4 @@
-import type { PreparedHydrographResult } from "./hydrographCore.ts";
+import { summarizeHydrograph, summarizeRetrospectiveThresholds, type PreparedHydrographResult } from "./hydrographCore.ts";
 
 export type ExportFormat = "markdown" | "csv" | "json" | "metadata";
 
@@ -79,6 +79,7 @@ function sanitizeFilenameSegment(input: string): string {
 
 function checkAuthorization(
   provenance: ExportProvenanceInput,
+  hydrograph: PreparedHydrographResult,
 ): Extract<AuthorizedExportOutput, { status: "blocked" }> | null {
   if (provenance.authorizationStatus === "blocked_local_data") {
     return {
@@ -96,16 +97,18 @@ function checkAuthorization(
         "Exportação bloqueada até confirmação formal de autorização institucional para redistribuição.",
     };
   }
-  if (
-    (provenance.classification === "observed" ||
-      provenance.classification === "processed") &&
-    provenance.authorizationStatus !== "authorized"
-  ) {
+  const synthetic = provenance.classification === "synthetic";
+  if (provenance.crosswalkValidated !== false ||
+      provenance.authorizationStatus !== (synthetic ? "synthetic" : "authorized") ||
+      (hydrograph.status === "ready" &&
+       (hydrograph.stationId !== provenance.stationId ||
+        hydrograph.nativeStageUnit !== provenance.unit ||
+        (hydrograph.synthetic === true) !== synthetic))) {
     return {
       status: "blocked",
       reasonCode: "blocked_authorization",
       message:
-        "Exportação de dados observados ou processados exige autorização explícita.",
+        "A autorização de exportação deve corresponder à estação, unidade e classificação da série.",
     };
   }
   return null;
@@ -154,7 +157,7 @@ export function exportHydrographSeries(
   provenance: ExportProvenanceInput,
   format: ExportFormat,
 ): AuthorizedExportOutput {
-  const blocked = checkAuthorization(provenance);
+  const blocked = checkAuthorization(provenance, hydrograph);
   if (blocked) return blocked;
 
   const baseName = `${sanitizeFilenameSegment(provenance.datasetId)}-${sanitizeFilenameSegment(provenance.stationId)}`;
@@ -165,7 +168,17 @@ export function exportHydrographSeries(
   const limitations = buildNormalizedLimitations(provenance.limitations);
   const conflictsCount = hydrograph.unresolvedConflictCount;
 
+  const metrics = hydrograph.status === "ready" ? summarizeHydrograph(hydrograph) : null;
   const provenanceBlock = {
+    provider: provenance.classification === "synthetic" ? "synthetic" :
+      provenance.stationId.startsWith("INEA-") ? "INEA" : "ANA",
+    variable: "stage",
+    processingVersion: "hydrograph-pairs-v1",
+    nominalCadenceMinutes: hydrograph.status === "ready" ? hydrograph.nominalCadenceMinutes : null,
+    intervalUtc: hydrograph.status === "ready"
+      ? [hydrograph.points[0].timestampUtc, hydrograph.points.at(-1)!.timestampUtc] : null,
+    pairCoverageFraction: metrics?.coverageFraction ?? null,
+    coverageBasis: "Pares consecutivos sem suspeita, conflito ou lacuna, entre a primeira e a última amostra.",
     datasetId: provenance.datasetId,
     title: provenance.title,
     stationId: provenance.stationId,
@@ -195,9 +208,9 @@ export function exportHydrographSeries(
         unresolvedConflictCount: conflictsCount,
         conflictTimestampsUtc: hydrograph.conflicts.map((c) => c.timestampUtc),
         minStageCm:
-          hydrograph.status === "ready" ? hydrograph.minPoint.stageCm : null,
+          metrics?.minimum?.stageCm ?? null,
         maxStageCm:
-          hydrograph.status === "ready" ? hydrograph.maxPoint.stageCm : null,
+          metrics?.peak?.stageCm ?? null,
         startUtc:
           hydrograph.status === "ready"
             ? hydrograph.points[0].timestampUtc
@@ -262,8 +275,12 @@ export function exportHydrographSeries(
         gapCount: hydrograph.gaps.length,
         conflicts: conflictsCount,
         unresolvedConflictCount: conflictsCount,
-        minStageCm: hydrograph.minPoint.stageCm,
-        maxStageCm: hydrograph.maxPoint.stageCm,
+        minStageCm: metrics?.minimum?.stageCm ?? null,
+        maxStageCm: metrics?.peak?.stageCm ?? null,
+        peakAtUtc: metrics?.peak?.timestampUtc ?? null,
+        riseCmH: metrics?.riseCmH ?? null,
+        fallCmH: metrics?.fallCmH ?? null,
+        thresholds: summarizeRetrospectiveThresholds(hydrograph),
         totalRainMm: hydrograph.totalRainMm,
         startUtc: hydrograph.points[0].timestampUtc,
         endUtc: (hydrograph.points.at(-1) ?? hydrograph.points[0]).timestampUtc,
@@ -291,6 +308,15 @@ export function exportHydrographSeries(
 
   if (format === "csv") {
     const headerComments = [
+      `# provider: ${provenanceBlock.provider}`,
+      `# variable: ${provenanceBlock.variable}`,
+      `# processingVersion: ${provenanceBlock.processingVersion}`,
+      `# authorizationStatus: ${provenance.authorizationStatus}`,
+      `# retrievedAt: ${provenance.retrievedAt ?? "indisponível"}`,
+      `# intervalUtc: ${provenanceBlock.intervalUtc?.join(" / ")}`,
+      `# nominalCadenceMinutes: ${hydrograph.nominalCadenceMinutes}`,
+      `# pairCoverageFraction: ${provenanceBlock.pairCoverageFraction}`,
+      `# coverageBasis: ${provenanceBlock.coverageBasis}`,
       `# datasetId: ${provenance.datasetId}`,
       `# stationId: ${provenance.stationId}`,
       `# stationName: ${provenance.stationName}`,
@@ -324,7 +350,7 @@ export function exportHydrographSeries(
       format,
       filename,
       mimeType,
-      content: `${[...headerComments, columns, ...rows].join("\n")}\n`,
+      content: `${[...headerComments.map((line) => sanitizeCsvField(line.replace(/[\r\n]/g, " "))), columns, ...rows].join("\n")}\n`,
     };
   }
 
@@ -333,6 +359,12 @@ export function exportHydrographSeries(
     `# Série hidrológica — ${provenance.title}`,
     "",
     "## Procedência e contrato",
+    `- Provedor e variável: ${provenanceBlock.provider} · nível`,
+    `- Versão e autorização: ${provenanceBlock.processingVersion} · ${provenance.authorizationStatus}`,
+    `- Consulta: ${provenance.retrievedAt ?? "indisponível"}`,
+    `- Intervalo UTC: ${provenanceBlock.intervalUtc?.join(" a ")}`,
+    `- Cadência nominal: ${hydrograph.nominalCadenceMinutes} min`,
+    `- Cobertura temporal: ${((metrics?.coverageFraction ?? 0) * 100).toFixed(2)}%. ${provenanceBlock.coverageBasis}`,
     `- Identificador: ${provenance.datasetId}`,
     `- Estação: ${provenance.stationId} · ${provenance.stationName}`,
     `- Fonte: ${provenance.source}`,
@@ -346,10 +378,12 @@ export function exportHydrographSeries(
       : []),
     "",
     "## Resumo do recorte",
-    `- Leituras válidas: ${hydrograph.points.length}`,
+    `- Leituras utilizáveis: ${metrics?.usableCount} de ${hydrograph.points.length}`,
     `- Lacunas preservadas: ${hydrograph.gaps.length}`,
-    `- Cota mínima: ${hydrograph.minPoint.stageCm} cm (${hydrograph.minPoint.timestampUtc})`,
-    `- Cota máxima: ${hydrograph.maxPoint.stageCm} cm (${hydrograph.maxPoint.timestampUtc})`,
+    ...(metrics?.minimum && metrics.peak
+      ? [`- Cota mínima: ${metrics.minimum.stageCm} cm (${metrics.minimum.timestampUtc})`,
+         `- Cota máxima: ${metrics.peak.stageCm} cm (${metrics.peak.timestampUtc})`]
+      : ["- Extremos indisponíveis por insuficiência de amostras utilizáveis."]),
     ...(hydrograph.hasCompatibleRainfall && hydrograph.totalRainMm !== null
       ? [`- Chuva compatível acumulada: ${hydrograph.totalRainMm} mm`]
       : []),

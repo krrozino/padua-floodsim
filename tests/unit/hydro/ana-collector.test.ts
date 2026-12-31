@@ -355,7 +355,7 @@ test("ANA adapter supports 403 fail-closed, 429/5xx bounded backoff, Detalhada/2
   assert.equal(calls403, 2); // 1 auth + 1 series (no retry on 403)
   assert.equal(sleeps.length, 0);
 
-  // 429 with Retry-After capped at 5000ms + 503 backoff with maxRetries = 2
+  // 429 respecting the full Retry-After + 503 backoff with maxRetries = 2
   let seriesAttempts = 0;
   const backoffSleeps: number[] = [];
   const adapterBackoff = createAnaAdapter({
@@ -380,7 +380,7 @@ test("ANA adapter supports 403 fail-closed, 429/5xx bounded backoff, Detalhada/2
       if (seriesAttempts === 1) {
         return new Response("Too Many Requests", {
           status: 429,
-          headers: { "retry-after": "30" }, // capped at 5000ms
+          headers: { "retry-after": "5" },
         });
       }
       if (seriesAttempts === 2) {
@@ -597,7 +597,7 @@ test("Local collector CLI preserves snapshot dir purity and supports --run-once,
   const dataFiles = await readdir(localDataDir);
   assert.ok(dataFiles.includes("collector_archive.sqlite"));
 
-  // 2. Observed mode respects 96/day budget cap on shared store with --run-once without calling upstream when exhausted
+  // 2. Observed mode blocks SQLite (no automatic retention) before upstream access
   const obsSharedPath = join(rootDir, "obs-shared.sqlite");
   const obsSharedStore = createSqliteAnaSharedStore({ path: obsSharedPath, now: () => BASE_TIME });
   const today = new Date(BASE_TIME).toISOString().slice(0, 10);
@@ -607,13 +607,14 @@ test("Local collector CLI preserves snapshot dir purity and supports --run-once,
   obsSharedStore.close?.();
 
   let upstreamCalled = 0;
-  const budgetExit = await runCollectorCli(
+  await assert.rejects(runCollectorCli(
     ["--observed", "--run-once"],
     {
       ...process.env,
       FLOODSIM_ANA_MODE: "observed",
       FLOODSIM_ANA_SHARED_STORE_PATH: obsSharedPath,
-      FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+      FLOODSIM_ANA_PILOT_APPROVED: "true",
+      FLOODSIM_ANA_SOURCE_OFFSET: "Z",
       FLOODSIM_ENABLE_ANA_UPDATER: "true",
       FLOODSIM_ANA_IDENTIFIER: "id",
       FLOODSIM_ANA_PASSWORD: "pw",
@@ -625,8 +626,7 @@ test("Local collector CLI preserves snapshot dir purity and supports --run-once,
         return Response.json(samplePayload());
       },
     },
-  );
-  assert.equal(budgetExit, 0);
+  ), /PostgreSQL/);
   assert.equal(upstreamCalled, 0);
 
   // 3. Real child process --start, --status, and Windows-safe --stop sentinel
@@ -747,7 +747,7 @@ test("Collector CLI detalhada pipeline extracts Cota_Sensor/Nivel, rejects confl
       {
         ...baseEnv,
         FLOODSIM_ANA_SHARED_STORE_PATH: detalhadaSharedPath,
-        FLOODSIM_ANA_SOURCE_OFFSET: "-03:00",
+        FLOODSIM_ANA_SOURCE_OFFSET: "Z",
       },
       {
         now,
@@ -896,7 +896,7 @@ test("queryLocalArchiveWindow attaches cadenceMs and deterministic dominant meta
   // Older retrieved_at with unconfirmed offset & higher measuredAt string so SQL row order puts it first
   archive.upsertSnapshotObservations(
     {
-      classification: "observed",
+      classification: "synthetic",
       stationId: ANA_STATION_ID,
       sourceOffset: ANA_UNCONFIRMED_OFFSET,
       retrievedAt: new Date(BASE_TIME - 3_600_000).toISOString(),
@@ -914,7 +914,7 @@ test("queryLocalArchiveWindow attaches cadenceMs and deterministic dominant meta
   // Newer retrieved_at with confirmed -03:00 offset (20 min before query time)
   archive.upsertSnapshotObservations(
     {
-      classification: "observed",
+      classification: "synthetic",
       stationId: ANA_STATION_ID,
       sourceOffset: "-03:00",
       retrievedAt: retrievedIso,
@@ -934,7 +934,7 @@ test("queryLocalArchiveWindow attaches cadenceMs and deterministic dominant meta
     stationId: ANA_STATION_ID,
     fromIso: new Date(BASE_TIME - 7 * 86_400_000).toISOString(),
     toIso: new Date(BASE_TIME + 86_400_000).toISOString(),
-    classification: "observed",
+    classification: "synthetic",
   });
   assert.ok(queried);
   assert.equal(queried.snapshot.cadenceMs, ANA_LOCAL_CADENCE_MS);
@@ -943,11 +943,17 @@ test("queryLocalArchiveWindow attaches cadenceMs and deterministic dominant meta
   assert.equal(queried.snapshot.rows.length, 1);
   assert.equal(queried.snapshot.rows[0].stageM, 1.65);
 
+  const forbidden = await handleHydroObservationsRequest(
+    new URLSearchParams(`provider=ana&station=${ANA_STATION_ID}&range=7d`),
+    { FLOODSIM_ANA_MODE: "observed", FLOODSIM_ANA_PILOT_APPROVED: "true", FLOODSIM_LOCAL_DATA_DIR: archiveDir },
+    () => BASE_TIME + 20 * 60_000,
+  );
+  assert.equal(forbidden.status, 403);
   // At +20m: > 10m default threshold, < 35m cadence-aware threshold -> range=7d must return fresh!
   const res7d = await handleHydroObservationsRequest(
     new URLSearchParams(`provider=ana&station=${ANA_STATION_ID}&range=7d`),
     {
-      FLOODSIM_ANA_MODE: "observed",
+      FLOODSIM_ANA_MODE: "synthetic",
       FLOODSIM_LOCAL_DATA_DIR: archiveDir,
     },
     () => BASE_TIME + 20 * 60_000,
@@ -964,13 +970,13 @@ test("queryLocalArchiveWindow attaches cadenceMs and deterministic dominant meta
 
   // Empty 6h sub-window (e.g. only measurements > 6h ago) -> 503 unavailable + no_measurements
   const snapPath = join(rootDir, "atual.json");
-  const prevSnapEnv = process.env.FLOODSIM_ANA_OBSERVED_SNAPSHOT;
+  const prevSnapEnv = process.env.FLOODSIM_ANA_SYNTHETIC_SNAPSHOT;
   const prevModeEnv = process.env.FLOODSIM_ANA_MODE;
   t.after(() => {
     if (prevSnapEnv === undefined) {
-      delete process.env.FLOODSIM_ANA_OBSERVED_SNAPSHOT;
+      delete process.env.FLOODSIM_ANA_SYNTHETIC_SNAPSHOT;
     } else {
-      process.env.FLOODSIM_ANA_OBSERVED_SNAPSHOT = prevSnapEnv;
+      process.env.FLOODSIM_ANA_SYNTHETIC_SNAPSHOT = prevSnapEnv;
     }
     if (prevModeEnv === undefined) {
       delete process.env.FLOODSIM_ANA_MODE;
@@ -980,7 +986,7 @@ test("queryLocalArchiveWindow attaches cadenceMs and deterministic dominant meta
   });
 
   const oldSnapshot: AnaSnapshot = {
-    classification: "observed",
+    classification: "synthetic",
     stationId: ANA_STATION_ID,
     sourceOffset: "-03:00",
     retrievedAt: new Date(BASE_TIME).toISOString(),
@@ -993,14 +999,14 @@ test("queryLocalArchiveWindow attaches cadenceMs and deterministic dominant meta
     ],
   };
   await writeFile(snapPath, JSON.stringify(oldSnapshot));
-  process.env.FLOODSIM_ANA_MODE = "observed";
-  process.env.FLOODSIM_ANA_OBSERVED_SNAPSHOT = snapPath;
+  process.env.FLOODSIM_ANA_MODE = "synthetic";
+  process.env.FLOODSIM_ANA_SYNTHETIC_SNAPSHOT = snapPath;
 
   const res6h = await handleHydroObservationsRequest(
     new URLSearchParams(`provider=ana&station=${ANA_STATION_ID}&range=6h`),
     {
-      FLOODSIM_ANA_MODE: "observed",
-      FLOODSIM_ANA_OBSERVED_SNAPSHOT: snapPath,
+      FLOODSIM_ANA_MODE: "synthetic",
+      FLOODSIM_ANA_SYNTHETIC_SNAPSHOT: snapPath,
     },
     () => BASE_TIME,
   );
