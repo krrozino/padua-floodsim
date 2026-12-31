@@ -97,7 +97,7 @@ function createFakePgPool() {
   let lastSuccess: string | null = null;
   let leasePresent = false;
   let budgetCount = 0;
-  const meta = new Map<string, string>();
+  const meta = new Map<string, string>([["maintenance_scope_v2", "ana:58790002:observed"]]);
   const observations = new Map<string, AnaStage>();
   let txLock: Promise<void> = Promise.resolve();
 

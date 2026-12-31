@@ -15,11 +15,11 @@ import {
 } from "../lib/hydro/anaContract.ts";
 import {
   createPostgresAnaSharedStore,
-  ensureAnaPostgresSchema,
+  ANA_MAINTENANCE_SCOPE,
   resolveAnaSharedPostgresConfig,
   type PgPoolOrClient,
 } from "../lib/hydro/anaPostgresStore.ts";
-import { AnaBudgetExhaustedError, resolveAnaDailyQueryCap } from "../lib/hydro/anaScheduleCoordinator.ts";
+import { AnaBudgetExhaustedError, AnaSharedStoreUnavailableError, resolveAnaDailyQueryCap } from "../lib/hydro/anaScheduleCoordinator.ts";
 import { assertAnaCollectionApproved } from "../lib/hydro/hydroRights.ts";
 import { normalizeAnaSeries, resolveAnaTelemetryOffset } from "../lib/hydro/anaSeries.ts";
 import { runAnaSharedCollection } from "../lib/hydro/anaSharedCollector.ts";
@@ -453,7 +453,15 @@ export async function runCollectorCli(
         ownedPool?.on("error", () => {
           // Pool idle errors are surfaced on active queries as AnaSharedStoreUnavailableError.
         });
-        if (opts.synthetic) await ensureAnaPostgresSchema(pgClient);
+        // Fail before creating a PID or entering a loop. Only the maintenance
+        // command can migrate a database, including a synthetic test database.
+        const binding = await pgClient.query<{meta_value:string}>(
+          "SELECT meta_value FROM ana_collector_meta WHERE meta_key = $1", [ANA_MAINTENANCE_SCOPE],
+        ).catch(() => { throw new AnaSharedStoreUnavailableError(); });
+        const expected = `ana:${ANA_STATION_ID}:${opts.observed ? "observed" : "synthetic"}`;
+        if (binding.rows.length !== 1 || binding.rows[0].meta_value !== expected) {
+          throw new AnaSharedStoreUnavailableError("ANA archive scope not confirmed");
+        }
         store = createPostgresAnaSharedStore({ client: pgClient, now });
       } else {
         store = createSqliteAnaSharedStore({ path: sharedStorePath!, now });

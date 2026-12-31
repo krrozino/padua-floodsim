@@ -336,6 +336,9 @@ test("PostgreSQL store uses pinned connection transactions and rolls back on int
         return { rows: [], rowCount: 0 };
       }
       const state = working ?? committed;
+      if (trimmed.startsWith("SELECT meta_value FROM ana_collector_meta") && values[0] === "maintenance_scope_v2") {
+        return {rows:[{meta_value:"ana:58790002:synthetic"} as T]};
+      }
       if (text.includes("SELECT owner_execution_id, expires_at_utc") && text.includes("FROM ana_leases")) {
         const row = state.leases.get(String(values[0]));
         return { rows: row ? [row as T] : [], rowCount: row ? 1 : 0 };
@@ -594,6 +597,9 @@ test("CLI run-ana-snapshot wires two concurrent instances in PostgreSQL mode wit
     values: unknown[] = [],
   ): Promise<PgQueryResult<T>> => {
     const sql = text.trim();
+    if (sql.startsWith("SELECT meta_value FROM ana_collector_meta") && values[0] === "maintenance_scope_v2") {
+      return { rows: [{meta_value:"ana:58790002:synthetic"} as T] };
+    }
     if (sql.startsWith("CREATE TABLE")) {
       schemaStatements += 1;
       return { rows: [], rowCount: 0 };
@@ -688,7 +694,7 @@ test("CLI run-ana-snapshot wires two concurrent instances in PostgreSQL mode wit
 
   assert.equal(exitA, 0);
   assert.equal(exitB, 0);
-  assert.equal(schemaStatements, 16);
+  assert.equal(schemaStatements, 0, "the collector must never migrate a database");
   assert.equal(budgetCount, 1);
   assert.ok(observations > 0);
   assert.equal(fetchCalls, 0);
@@ -845,6 +851,9 @@ test("acquireLease seeds missing channel_key atomically before FOR UPDATE so con
     values: unknown[] = [],
   ): Promise<PgQueryResult<T>> => {
     const sql = text.trim();
+    if (sql.startsWith("SELECT meta_value FROM ana_collector_meta") && values[0] === "maintenance_scope_v2") {
+      return {rows:[{meta_value:"ana:58790002:synthetic"} as T]};
+    }
     if (sql.startsWith("INSERT INTO ana_leases") && sql.includes("DO NOTHING")) {
       observedOrder.push("seed");
       if (!rowPresent) {
@@ -886,8 +895,8 @@ test("acquireLease seeds missing channel_key atomically before FOR UPDATE so con
 
   const store = createPostgresAnaSharedStore({ client: pool, now: () => BASE_TIME });
   const [resA, resB] = await Promise.all([
-    store.acquireLease({ channelKey: "ana:58790002", executionId: "exec-1", ttlMs: 60_000, cadenceMs: 300_000 }),
-    store.acquireLease({ channelKey: "ana:58790002", executionId: "exec-2", ttlMs: 60_000, cadenceMs: 300_000 }),
+    store.acquireLease({ channelKey: "synthetic:58790002", executionId: "exec-1", ttlMs: 60_000, cadenceMs: 300_000 }),
+    store.acquireLease({ channelKey: "synthetic:58790002", executionId: "exec-2", ttlMs: 60_000, cadenceMs: 300_000 }),
   ]);
 
   const acquired = [resA, resB].filter((r) => r.acquired);

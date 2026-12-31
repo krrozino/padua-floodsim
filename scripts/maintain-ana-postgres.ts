@@ -2,14 +2,14 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
 import {
-  createPostgresAnaSharedStore, ensureAnaPostgresSchema, resolveAnaSharedPostgresConfig,
+  ANA_MAINTENANCE_SCOPE, createPostgresAnaSharedStore, ensureAnaPostgresSchema, resolveAnaSharedPostgresConfig,
   type PgPoolOrClient, type ResolvedAnaPostgresPoolConfig,
 } from "../lib/hydro/anaPostgresStore.ts";
-import { ANA_STATION_ID, type AnaMode } from "../lib/hydro/anaContract.ts";
+import { ANA_SOURCE, ANA_STATION_ID, type AnaMode } from "../lib/hydro/anaContract.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Action = "migrate" | "retain";
-const scopeKey = "maintenance_scope_v2";
+const scopeKey = ANA_MAINTENANCE_SCOPE;
 const tables = [
   "ana_budget_daily", "ana_executions", "ana_leases", "ana_observations",
   "ana_collector_meta", "ana_attempts", "ana_stage_revisions", "ana_stage_hourly",
@@ -74,14 +74,17 @@ export async function maintainAnaPostgres(
         if (previous.rows.length && previous.rows[0].meta_value !== expected) throw new Error("Modo divergente.");
         if (action === "retain" && !previous.rows.length) throw new Error("Migração pendente.");
       }
+      if (result.existing.includes("ana_observations")) {
+        // A populated v1 has no record_json. Do not certify retention, invent
+        // provenance or delete these records while awaiting separate review.
+        const incompatible = await db.query(
+          `SELECT 1 FROM ana_observations AS a
+            WHERE provider <> $1 OR station_id <> $2 OR classification <> $3
+               OR (to_jsonb(a)->>'record_json') IS NULL LIMIT 1`,
+          [ANA_SOURCE, ANA_STATION_ID, mode]);
+        if (incompatible.rows.length) throw new Error("Acervo incompatível.");
+      }
       if (action === "migrate") {
-        // Never relabel a pre-existing archive from another mode.
-        if (result.existing.includes("ana_observations")) {
-          const incompatible = await db.query(
-            "SELECT 1 FROM ana_observations WHERE station_id <> $1 OR classification <> $2 LIMIT 1",
-            [ANA_STATION_ID, mode]);
-          if (incompatible.rows.length) throw new Error("Acervo incompatível.");
-        }
         await ensureAnaPostgresSchema(db);
         const bound = await db.query(
           `INSERT INTO ana_collector_meta AS target (meta_key, meta_value) VALUES ($1, $2)

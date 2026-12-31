@@ -64,3 +64,20 @@ test("ANA observed projection removes rain before storage and direct writes reje
   } });
   await assert.rejects(db.saveSnapshot(snapshot), /snapshot rejected/);
 });
+
+test("observed lease requires positive v2 binding before any writes", async () => {
+  for (const binding of [undefined, "ana:58790002:synthetic", "ana:other:observed"]) {
+    let writes = 0;
+    const db = createPostgresAnaSharedStore({ client: {
+      async query<T>(sql: string) {
+        if (/^\s*(INSERT|DELETE|UPDATE)/.test(sql)) writes++;
+        return { rows: (sql.includes("SELECT meta_value") && binding ?
+          [{ meta_value: binding }] : []) as T[] };
+      },
+    } });
+    await assert.rejects(db.acquireLease({
+      channelKey: "observed:58790002", executionId: "wrong-boundary", ttlMs: 30_000, cadenceMs: 0,
+    }));
+    assert.equal(writes, 0);
+  }
+});

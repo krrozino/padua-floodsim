@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Pool } from "pg";
 import { maintainAnaPostgres } from "../../scripts/maintain-ana-postgres.ts";
-import { type AnaSnapshot, ANA_STATION_ID, ANA_WINDOW_MS } from "../../lib/hydro/anaContract.ts";
+import { type AnaSnapshot, ANA_SOURCE, ANA_STATION_ID, ANA_WINDOW_MS } from "../../lib/hydro/anaContract.ts";
 import {
   createPostgresAnaSharedStore, ensureAnaPostgresSchema, type PgPoolOrClient, type PgQueryResult,
 } from "../../lib/hydro/anaPostgresStore.ts";
@@ -30,7 +30,7 @@ function newClient() {
   });
 }
 
-function fault(pool: Pool, when: "write" | "ambiguous"): PgPoolOrClient {
+function fault(pool: Pool, when: "write" | "ambiguous" | "rollup"): PgPoolOrClient {
   return {
     query: pool.query.bind(pool),
     async connect() {
@@ -39,6 +39,9 @@ function fault(pool: Pool, when: "write" | "ambiguous"): PgPoolOrClient {
       return {
         release: () => client.release(),
         async query<T>(text: string, values?: unknown[]): Promise<PgQueryResult<T>> {
+          if (when === "rollup" && text.includes("INSERT INTO ana_stage_hourly")) {
+            throw new Error("simulated rollup failure after expiry");
+          }
           if (when === "write" && text.includes("INSERT INTO ana_collector_meta") &&
               values?.[0] === "last_retrieved_at_utc:synthetic") throw new Error("simulated write failure");
           if (text.includes("INSERT INTO ana_budget_daily")) reserved = true;
@@ -79,6 +82,21 @@ test("ANA PostgreSQL TLS — disposable cluster, no network source", async t => 
       await a.query("DROP TABLE unrelated_hydro_test");
     }
   });
+  await t.test("migration blocks legacy observations outside v2 retention without altering them", async () => {
+    const timestamp = iso(base - 2 * ANA_WINDOW_MS);
+    const params = [ANA_SOURCE, ANA_STATION_ID, mode, timestamp];
+    await a.query(`INSERT INTO ana_observations
+      (provider,station_id,classification,measured_at_utc,retrieved_at_utc,source_offset,stage_m)
+      VALUES ($1,$2,$3,$4,$4,'Z',1.5)`, params);
+    try {
+      await assert.rejects(maintenance("migrate", () => base), /não confirmada/);
+      await assert.rejects(maintenance("retain", () => base), /não confirmada/);
+      assert.equal((await a.query("SELECT 1 FROM ana_observations WHERE record_json IS NULL")).rowCount, 1);
+    } finally {
+      await a.query(`DELETE FROM ana_observations WHERE provider=$1 AND station_id=$2
+        AND classification=$3 AND measured_at_utc=$4 AND record_json IS NULL`, params);
+    }
+  });
   await Promise.all([ensureAnaPostgresSchema(a), ensureAnaPostgresSchema(b)]);
   let tick = base;
   const now = () => tick;
@@ -91,6 +109,17 @@ test("ANA PostgreSQL TLS — disposable cluster, no network source", async t => 
     })),
   });
   const first = store(a), second = store(b);
+  await t.test("synthetic maintenance binding rejects observed collection before a source attempt", async () => {
+    let attempted = false;
+    await assert.rejects(runAnaSharedCollection({
+      executionId: "wrong-target", store: first, classification: "observed", now,
+      env: { FLOODSIM_ENABLE_ANA_UPDATER: "true", FLOODSIM_ANA_PILOT_APPROVED: "true" },
+      collectSnapshot: async () => { attempted = true; return { ...snapshot(), classification: "observed" }; },
+    }), AnaSharedStoreUnavailableError);
+    assert.equal(attempted, false);
+    assert.equal((await a.query("SELECT 1 FROM ana_attempts")).rowCount, 0);
+    assert.equal((await a.query("SELECT 1 FROM ana_executions")).rowCount, 0);
+  });
   let calls = 0;
   const collect = (executionId: string, db = first) => runAnaSharedCollection({
     executionId, store: db, classification: mode, now, officialCadenceMs: 0,
@@ -196,5 +225,53 @@ test("ANA PostgreSQL TLS — disposable cluster, no network source", async t => 
     assert.equal((await first.readSummaries(mode, day + "T00:00:00.000Z", to, "day"))[0].valid, 3);
     assert.deepEqual(await first.readSummaries("observed", from, to, "hour"), []);
     assert.equal((await first.readLatestSnapshot(mode)).status, "unavailable");
+  });
+  await t.test("a conflict-only correction invalidates its old peak without deleting unrelated rows", async () => {
+    tick += 15 * minute;
+    const row = { measuredAt: iso(tick), updatedAt: iso(tick), stageM: 3 };
+    const recent = { ...snapshot(), rows: [row,
+      { ...row, measuredAt: iso(tick - 15 * minute), stageM: 0 }] };
+    await first.saveSnapshot(recent);
+    tick += minute;
+    await second.saveSnapshot({ ...recent, retrievedAt: iso(tick),
+      rows: [{ ...row, stageM: null, conflict: true }] });
+    const read = await first.readLatestSnapshot(mode);
+    assert.equal(read.snapshot?.rows[0].conflict, true);
+    assert.equal(read.snapshot?.rows[0].stageM, null);
+    assert.equal(read.snapshot?.rows[1].stageM, 0);
+  });
+  await t.test("source outages keep valid records until expiry and preserve summaries on recovery", async () => {
+    const from = "2027-01-01T00:00:00.000Z", to = "2027-01-03T00:00:00.000Z";
+    const hourly = () => second.readSummaries(mode, from, to, "hour");
+    const daily = () => second.readSummaries(mode, from, to, "day");
+    const before = await hourly(), days = await daily();
+    assert.equal(before.length, 2);
+    const unavailable = (executionId: string) => runAnaSharedCollection({
+      executionId, store: first, classification: mode, now, officialCadenceMs: 0,
+      collectSnapshot: async () => { throw new Error("synthetic source unavailable"); },
+    });
+    const previous = await first.readLatestSnapshot(mode);
+    tick += 60 * minute;
+    await assert.rejects(unavailable("brief-outage"), /source unavailable/);
+    const after = await second.readLatestSnapshot(mode);
+    assert.deepEqual(after.snapshot, previous.snapshot);
+    assert.equal(after.status, "stale");
+    tick += 3 * ANA_WINDOW_MS;
+    await assert.rejects(store(fault(a, "rollup")).applyRetention(mode), AnaSharedStoreUnavailableError);
+    assert.equal((await a.query("SELECT 1 FROM ana_observations")).rowCount, 2);
+    assert.equal((await second.readLatestSnapshot(mode)).snapshot, null);
+    assert.deepEqual(await daily(), days);
+    await assert.rejects(unavailable("extended-outage"), /source unavailable/);
+    assert.equal((await a.query("SELECT 1 FROM ana_observations")).rowCount, 0);
+    assert.equal((await a.query("SELECT 1 FROM ana_stage_revisions")).rowCount, 0);
+    assert.equal((await first.readLatestSnapshot(mode)).snapshot, null);
+    await Promise.all([first.applyRetention(mode), maintenance("retain", now)]);
+    assert.deepEqual(await hourly(), before);
+    assert.deepEqual(await daily(), days);
+    tick += 15 * minute;
+    await first.saveSnapshot({ ...snapshot(), rows: [{ measuredAt: iso(tick), updatedAt: null, stageM: 0 }] });
+    assert.equal((await first.readLatestSnapshot(mode)).status, "fresh");
+    assert.deepEqual(await hourly(), before);
+    assert.deepEqual(await daily(), days);
   });
 });

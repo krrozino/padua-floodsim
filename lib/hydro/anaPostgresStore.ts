@@ -398,7 +398,18 @@ async function sealedHours(
   return result.rows.map(row => row.summary);
 }
 
+export const ANA_MAINTENANCE_SCOPE = "maintenance_scope_v2";
+
+async function requireArchiveScope(conn: PgQueryable, mode: AnaMode) {
+  const scope = await queryOnPinned<{meta_value: string}>(conn,
+    "SELECT meta_value FROM ana_collector_meta WHERE meta_key = $1", [ANA_MAINTENANCE_SCOPE]);
+  if (scope.rows.length !== 1 || scope.rows[0].meta_value !== `ana:${ANA_STATION_ID}:${mode}`) {
+    throw new AnaSharedStoreUnavailableError("ANA archive scope not confirmed");
+  }
+}
+
 async function lockArchive(conn: PgQueryable, mode: AnaMode) {
+  await requireArchiveScope(conn, mode);
   await queryOnPinned(conn, "SELECT pg_advisory_xact_lock($1, $2)",
     [ANA_SCHEMA_ADVISORY_LOCK_KEY, mode === "observed" ? 1 : 2]);
 }
@@ -472,6 +483,10 @@ export function createPostgresAnaSharedStore(options: {
         throw new Error("ANA lease parameters invalid");
       }
       return withTransaction(async (conn) => {
+        const mode = channelKey === `observed:${ANA_STATION_ID}` ? "observed" :
+          channelKey === `synthetic:${ANA_STATION_ID}` ? "synthetic" : null;
+        if (!mode) throw new AnaSharedStoreUnavailableError("Invalid ANA channel");
+        await requireArchiveScope(conn, mode);
         const currentMs = now();
         const currentIso = new Date(currentMs).toISOString();
         const expiresIso = new Date(currentMs + ttlMs).toISOString();
@@ -709,6 +724,7 @@ export function createPostgresAnaSharedStore(options: {
         throw new Error("ANA budget reservation parameters invalid");
       }
       return withTransaction(async (conn) => {
+        await requireArchiveScope(conn, classification);
         const timestamp = new Date(now()).toISOString();
         if (fencing) {
           const lease = await queryOn<{ owner_execution_id: string; expires_at_utc: string }>(
@@ -826,7 +842,9 @@ export function createPostgresAnaSharedStore(options: {
           conn, "SELECT meta_value FROM ana_collector_meta WHERE meta_key = $1", [metaKey]);
         if (latest.rows[0]?.meta_value > snapshot.retrievedAt) throw new Error("Out of order ANA retrieval");
         const rows = snapshot.rows.filter(row => row.measuredAt > cutoff);
-        if (!rows.some(row => row.stageM !== null && !row.conflict)) {
+        // A conflict is evidence that an earlier measurement must no longer be used.
+        // An empty response or a window of absent readings alone is not a correction.
+        if (!rows.some(row => row.stageM !== null || row.conflict)) {
           return { savedRows: 0, skippedEmpty: true };
         }
         const prior = await queryOn<CurrentRow>(conn,
