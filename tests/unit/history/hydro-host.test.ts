@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -76,6 +76,30 @@ test("verificação do build rejeita escapes de trace, mapas privados e artefato
     put(root, ".next/server/" + index + ".nft.json", JSON.stringify({version: 1, files: [file]}));
   for (let i = 0; i < routes.length; i++) trace(i, "../../package.json");
   assert.equal(run(root, "--verify-build").references, routes.length);
+  const allowedPaths = ["/page", ...routes];
+  const routeManifest = (names: string[]) => put(root, ".next/server/app-paths-manifest.json",
+    JSON.stringify(Object.fromEntries(names.map(path => [path, path + ".js"]))));
+  routeManifest([...allowedPaths, "/extra/page"]);
+  run(root, "--verify-build", /rotas ausentes ou inesperadas/);
+  routeManifest(allowedPaths);
+  const pg = join(root, "node_modules/pg");
+  const alias = "pg-0123456789abcdef";
+  const link = join(root, ".next/node_modules", alias);
+  mkdirSync(dirname(link), {recursive: true});
+  put(root, "node_modules/pg/package.json", '{"name":"pg"}');
+  const external = join(workspace, "external");
+  mkdirSync(external);
+  symlinkSync(external, link, "junction");
+  run(root, "--verify-build", /alias pg fora do pacote/);
+  rmSync(link);
+  symlinkSync(pg, link, "junction");
+  trace(0, "../node_modules/" + alias);
+  assert.equal(run(root, "--verify-build").pgAliases, 1);
+  trace(0, "../node_modules/" + alias + "/package.json");
+  run(root, "--verify-build", /trace fora do pacote/);
+  put(root, "node_modules/pg/extra.js", "ARCHIVE_SENTINEL_TEST");
+  run(root, "--verify-build", /conteúdo privado/);
+  put(root, "node_modules/pg/extra.js", "export {};");
   put(workspace, "outside.json", "{}");
   trace(0, "../../../outside.json");
   run(root, "--verify-build", /trace fora do pacote/);

@@ -194,15 +194,29 @@ function stage(root, files) {
   }
 }
 
-function inventory(root, ignore = new Set(), prefix = "") {
+function inventory(root, ignore = new Set(), prefix = "", pgAliases) {
   const names = [];
   for (const item of readdirSync(join(root, prefix), { withFileTypes: true })) {
     const path = posix.join(prefix, item.name);
+    // Turbopack emits one hashed alias for external pg (a junction on Windows).
+    // Only the alias itself may appear in traces. Inspect the real package independently.
+    if (item.isSymbolicLink() && pgAliases && /^node_modules\/pg-[a-f0-9]{16}$/.test(path)) {
+      const target = resolve(root, "../node_modules/pg");
+      check(!pgAliases.size && lstatSync(target).isDirectory() && realpathSync(target) === target &&
+        realpathSync(join(root, path)) === target, "alias pg fora do pacote");
+      check(JSON.parse(readRegular(target, "package.json")).name === "pg", "pacote pg inesperado");
+      for (const file of inventory(target)) {
+        inspect(file, "caminho de pg");
+        inspect(readRegular(target, file).toString("utf8"), "dependência pg");
+      }
+      pgAliases.add(join(root, path));
+      continue;
+    }
     check(!item.isSymbolicLink(), "links não são aceitos");
     if (ignore.has(path)) {
       check(item.isDirectory(), "diretório obrigatório");
     } else if (item.isDirectory()) {
-      names.push(...inventory(root, ignore, path));
+      names.push(...inventory(root, ignore, path, pgAliases));
     } else {
       check(item.isFile(), "tipo de arquivo não suportado");
       names.push(path);
@@ -241,10 +255,12 @@ function verifyBuild(root) {
     check(readRegular(root, "public/maplibre/" + name).equals(readRegular(root, source)), "MapLibre divergente");
   }
   const next = join(root, ".next");
-  const output = inventory(next, new Set(["cache"]));
+  const pgAliases = new Set();
+  const output = inventory(next, new Set(["cache"]), "", pgAliases);
   const paths = Object.keys(JSON.parse(readRegular(next, "server/app-paths-manifest.json")));
   const expected = routes.map(route => "/api/" + route + "/route");
-  check(paths.includes("/page") && paths.filter(path => path.startsWith("/api/")).length === expected.length &&
+  const allowedPaths = new Set(["/page", "/_global-error/page", "/_not-found/page", ...expected]);
+  check(paths.includes("/page") && paths.every(path => allowedPaths.has(path)) &&
     expected.every(path => paths.includes(path)), "rotas ausentes ou inesperadas");
   let traces = 0, references = 0, sourceMaps = 0, browser = 0, server = 0;
   const served = new Set();
@@ -275,14 +291,16 @@ function verifyBuild(root) {
       const target = resolve(dirname(join(next, path)), file);
       const rel = slash(relative(root, target));
       check((rel.startsWith(".next/") || rel.startsWith("node_modules/") || rel === "package.json" ||
-        rel === fixture) && within(root, target) && existsSync(target) && realpathSync(target) === target,
+        rel === fixture) && within(root, target) && existsSync(target) &&
+        (realpathSync(target) === target || (pgAliases.has(target) &&
+          realpathSync(target) === join(root, "node_modules/pg"))),
         "trace fora do pacote");
       references++;
     }
   }
   check(served.size === historicalIds.length, "eventos ausentes no HTML ou RSC");
   check(traces >= routes.length && references > 0 && browser && server, "build incompleto");
-  return { browser, server, traces, references, sourceMaps };
+  return { browser, server, traces, references, sourceMaps, pgAliases: pgAliases.size };
 }
 
 const [directory, action, ...extra] = process.argv.slice(2);

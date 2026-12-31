@@ -48,6 +48,16 @@ test("Histórico fictício tem filtros, downloads e replay local", async ({ page
   await page.getByRole("link", { name: "Rio Agora", exact: true }).click();
   const now = page.getByRole("article", { name: "Rio Agora" });
   await expect(now).toHaveAttribute("data-classification", "mock");
+  await expect(now).toContainText("Demonstração com dados sintéticos");
+  await expect(now.getByLabel("Indicadores verificáveis da janela")).toContainText("95 de 96");
+  await expect(now.locator('[data-variation="24h"]')).toContainText("Indisponível");
+  const chart = now.getByLabel("Gráfico interativo de nível do Rio Pomba");
+  await expect(chart.locator("[data-gap-band]")).toHaveCount(1);
+  await expect(chart.getByTestId("rio-agora-tooltip")).toContainText("UTC");
+  await chart.getByRole("button", {name:"Aproximar gráfico"}).click();
+  await expect(chart).toContainText("Zoom 2×");
+  await chart.getByRole("button", {name:"Redefinir zoom"}).click();
+  await chart.screenshot({path: test.info().outputPath("academico-360.png")});
   await expect(now.getByRole("row")).toHaveCount(97);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   expect(external).toEqual([]);
@@ -69,6 +79,9 @@ test("o runtime rejeita entradas alheias e serve apenas API sintética", async (
   expect(await inea.text()).not.toMatch(archive);
   expect((await request.get("/api/hydro/observations?provider=ana&refresh=1")).status()).toBe(400);
   expect((await request.get("/api/sgb/flood?level=425")).status()).toBe(404);
+  for (const url of ["/api/history/local-series", "/__private/inea/archive", "/api/hydro/series", "/api/internal/ana-collect"]) {
+    expect((await request.get(url)).status()).toBe(404);
+  }
   const rsc = await request.get("/?_rsc=proof", { headers: { RSC: "1" } });
   expect(rsc.headers()["content-type"]).toContain("text/x-component");
   expect(await rsc.text()).not.toMatch(archive);
