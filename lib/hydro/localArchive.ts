@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync } from "node:fs";
-import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -491,8 +490,7 @@ export function openLocalArchive(localDataDir: string): LocalHydroArchive {
   }
   mkdirSync(localDataDir, { recursive: true, mode: 0o700 });
   const dbPath = join(localDataDir, COLLECTOR_ARCHIVE_FILENAME);
-  const require = createRequire(import.meta.url);
-  const { DatabaseSync: SqliteDatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
+  const { DatabaseSync: SqliteDatabaseSync } = process.getBuiltinModule("node:sqlite");
   const db = new SqliteDatabaseSync(dbPath);
   initSchema(db);
   return createArchiveWrapper(db, dbPath);

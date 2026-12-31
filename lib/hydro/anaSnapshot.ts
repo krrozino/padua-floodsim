@@ -238,13 +238,15 @@ export async function readAnaSnapshot(
     : ((options as Readonly<Record<string, string | undefined>> | undefined) ?? process.env);
   const sharedStorePath = !path ? resolveAnaSharedStorePath(env) : null;
   if (sharedStorePath && (env.FLOODSIM_ANA_MODE === "synthetic" || env.FLOODSIM_ANA_MODE === "observed")) {
-    const store = createSqliteAnaSharedStore({ path: sharedStorePath, now });
     try {
-      return await store.readLatestSnapshot(classification, now);
+      const store = createSqliteAnaSharedStore({ path: sharedStorePath, now });
+      try {
+        return await store.readLatestSnapshot(classification, now);
+      } finally {
+        store.close?.();
+      }
     } catch {
       return { classification, status: "unavailable", snapshot: null };
-    } finally {
-      store.close?.();
     }
   }
   const snapshot = path ? await loadSnapshot(path) : null;

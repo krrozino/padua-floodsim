@@ -12,6 +12,14 @@ import { createAnaAdapter } from "../../../lib/hydro/providers/anaAdapter.ts";
 
 const BASE_TIME = Date.parse("2026-06-01T15:06:00.000Z");
 
+test("an inaccessible SQLite store is unavailable without leaking local paths", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ana-unreadable-"));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const env = {FLOODSIM_ANA_MODE:"synthetic", FLOODSIM_ANA_SHARED_STORE_PATH:dir};
+  const reading = await readAnaSnapshot(anaSnapshotLocation(env), () => BASE_TIME, {env});
+  assert.deepEqual(reading, {classification:"synthetic", status:"unavailable", snapshot:null});
+});
+
 function series(items: unknown[]) { return { status: "OK", code: 200, items }; }
 function reading(minute: string, cota: string | null, updatedAt = "12:05:00.0", status = "0") {
   return {
