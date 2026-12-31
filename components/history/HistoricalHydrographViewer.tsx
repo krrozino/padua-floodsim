@@ -9,6 +9,7 @@ import {
 import {
   ALLOWED_REPLAY_SPEEDS,
   createInitialReplayState,
+  partitionHydrographByQuality,
   seekHydrographReplay,
   sliceHydrographInterval,
   stepHydrographReplay,
@@ -23,6 +24,7 @@ import { displayHistoricalInstant } from "@/lib/history/normalize";
 type ReadyHydrograph = Extract<PreparedHydrographResult, { status: "ready" }>;
 
 const sampleMinutes = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
+const qualityLabels = { valid: "válida", adjusted: "ajustada", suspect: "suspeita", missing: "ausente" };
 
 function formatStageAxis(stageCm: number, unit: "cm" | "m"): string {
   if (unit === "m") {
@@ -75,6 +77,7 @@ export function HistoricalHydrographViewer({
     [activeHydrograph],
   );
   const metrics = useMemo(() => summarizeHydrograph(activeHydrograph), [activeHydrograph]);
+  const { runs, suspect } = useMemo(() => partitionHydrographByQuality(activeHydrograph), [activeHydrograph]);
   const hasRain = hydrograph.points.some((pt) => pt.rainMm != null);
   const hasDischarge = hydrograph.points.some((pt) => pt.dischargeM3s != null);
   const auxiliary = variable !== "stage";
@@ -153,6 +156,9 @@ export function HistoricalHydrographViewer({
     ...thresholdValues,
   ) * 1.05;
   const spanY = Math.max(maxY - minY, 1);
+  const axisLabel = (value: number) => sampleMinutes.format(
+    !auxiliary && activeHydrograph.nativeStageUnit === "m" ? value / 100 : value,
+  );
   const spanX = Math.max(
     activeHydrograph.endEpochMs - activeHydrograph.startEpochMs,
     1,
@@ -168,7 +174,9 @@ export function HistoricalHydrographViewer({
   const isSyntheticReplay = resolvedProvenance.classification === "synthetic";
   if ((!exportProvenance && !activeHydrograph.synthetic) ||
     resolvedProvenance.stationId !== activeHydrograph.stationId ||
-    (activeHydrograph.synthetic && !isSyntheticReplay)) {
+    resolvedProvenance.unit !== activeHydrograph.nativeStageUnit ||
+    resolvedProvenance.crosswalkValidated !== false ||
+    (activeHydrograph.synthetic === true) !== isSyntheticReplay) {
     return <p role="status">Procedência da série incompatível. Replay indisponível.</p>;
   }
   const canExport = resolvedProvenance.authorizationStatus === (isSyntheticReplay ? "synthetic" : "authorized");
@@ -269,6 +277,12 @@ export function HistoricalHydrographViewer({
         {" "}{formatTime(activeHydrograph.startEpochMs)} a {formatTime(activeHydrograph.endEpochMs)}.
         {" "}Faixas âmbar marcam lacunas. Os indicadores excluem amostras suspeitas e medem apenas o recorte exibido.
       </p>
+      {!auxiliary && suspect.length > 0 && (
+        <p className="history-obs-note">
+          {suspect.length} {suspect.length === 1 ? "leitura suspeita" : "leituras suspeitas"} em
+          pontos vazados. Essas amostras ficam fora da curva, dos extremos e da cobertura.
+        </p>
+      )}
       {auxiliary && auxiliaryPoints.length === 0 && <p role="status">Sem leitura desta variável no recorte.</p>}
       <svg
         viewBox={`0 0 ${width} ${height}`}
@@ -276,8 +290,8 @@ export function HistoricalHydrographViewer({
         role="img"
         aria-label={`${auxiliary ? variableName : "Hidrograma"} de ${activeHydrograph.stationName}`}
       >
-        <text x={4} y={padTop} fontSize={12}>{sampleMinutes.format(maxY)}</text>
-        <text x={4} y={padTop + plotH} fontSize={12}>{sampleMinutes.format(minY)}</text>
+        <text x={4} y={padTop} fontSize={12}>{axisLabel(minY + spanY)}</text>
+        <text x={4} y={padTop + plotH} fontSize={12}>{axisLabel(minY)}</text>
         <text x={padLeft} y={height - 10} fontSize={13}>{formatTime(activeHydrograph.startEpochMs)}</text>
         <text x={width - padRight} textAnchor="end" y={height - 10} fontSize={13}>{formatTime(activeHydrograph.endEpochMs)}</text>
         {/* Preserved telemetry gaps */}
@@ -351,25 +365,27 @@ export function HistoricalHydrographViewer({
           <circle key={pt.epochMs} cx={toX(pt.epochMs)} cy={toY(pt[auxiliaryKey]!)} r={3} fill="#1764d2">
             <title>{formatTime(pt.epochMs)} · {sampleMinutes.format(pt[auxiliaryKey]!)} {auxiliaryUnit}</title>
           </circle>
-        )) : activeHydrograph.segments.map((seg) => {
-          if (seg.points.length === 1) {
-            const pt = seg.points[0];
+        )) : runs.map((points) => {
+          if (points.length === 1) {
+            const pt = points[0];
             return (
               <circle
-                key={`seg-pt-${seg.segmentIndex}`}
+                key={pt.epochMs}
                 cx={toX(pt.epochMs)}
                 cy={toY(pt.stageCm)}
                 r={3}
                 fill="#1764d2"
-              />
+              >
+                <title>{formatTime(pt.epochMs)} · {formatStageAxis(pt.stageCm, activeHydrograph.nativeStageUnit)}</title>
+              </circle>
             );
           }
-          const ptsAttr = seg.points
+          const ptsAttr = points
             .map((pt) => `${toX(pt.epochMs).toFixed(1)},${toY(pt.stageCm).toFixed(1)}`)
             .join(" ");
           return (
             <polyline
-              key={`seg-${seg.segmentIndex}`}
+              key={points[0].epochMs}
               fill="none"
               stroke="#1764d2"
               strokeWidth={2.2}
@@ -377,6 +393,13 @@ export function HistoricalHydrographViewer({
             />
           );
         })}
+
+        {!auxiliary && suspect.map(pt => (
+          <circle key={pt.epochMs} cx={toX(pt.epochMs)} cy={toY(pt.stageCm)}
+            r={3.5} stroke="#92400e" strokeWidth={1.8} fill="white">
+            <title>{formatTime(pt.epochMs)} · {formatStageAxis(pt.stageCm, activeHydrograph.nativeStageUnit)} · suspeita</title>
+          </circle>
+        ))}
 
         {/* Peak marker */}
         {!auxiliary && metrics.peak && <circle
@@ -409,7 +432,7 @@ export function HistoricalHydrographViewer({
                 {conflict.candidates
                   .map(
                     (c) =>
-                      `${c.stageCm === null ? "ausente" : formatStageAxis(c.stageCm, activeHydrograph.nativeStageUnit)} (${c.qualityFlag})`,
+                      `${c.stageCm === null ? "ausente" : formatStageAxis(c.stageCm, activeHydrograph.nativeStageUnit)} (${qualityLabels[c.qualityFlag]})`,
                   )
                   .join(" vs. ")}
               </li>
@@ -506,7 +529,7 @@ export function HistoricalHydrographViewer({
               ? `Instante ${formatTime(replay.cursorEpochMs)}: LACUNA TELEMÉTRICA (nenhuma medição interpolada).`
               : `${formatTime(replay.activePoint.epochMs)} · ${auxiliary
                   ? replay.activePoint[auxiliaryKey] == null ? `${variableName} indisponível` : `${variableName} ${sampleMinutes.format(replay.activePoint[auxiliaryKey])} ${auxiliaryUnit}`
-                  : `Nível ${formatStageAxis(replay.activePoint.stageCm, activeHydrograph.nativeStageUnit)}`} · ${replay.activePoint.qualityFlag}`}
+                  : `Nível ${formatStageAxis(replay.activePoint.stageCm, activeHydrograph.nativeStageUnit)}`} · ${qualityLabels[replay.activePoint.qualityFlag]}`}
         </p>
 
         {hydrograph.points.length > 2 && (

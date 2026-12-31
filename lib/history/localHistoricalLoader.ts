@@ -16,6 +16,8 @@ import {
   type TimestampConflict,
 } from "./hydrographCore.ts";
 import { parseHistoricalUtcIso } from "./normalize.ts";
+import { permitsHydro } from "../hydro/hydroRights.ts";
+import { isLocalHistoricalArchiveEnabled } from "./localArchiveCapability.ts";
 
 interface RunManifestProcessedEntry {
   readonly relative_path: string;
@@ -63,6 +65,7 @@ export interface LoadLocalHistoricalSeriesOptions {
   readonly stationId: string;
   readonly localDataDir?: string;
   readonly manifestPath?: string;
+  readonly browserProjection?: true;
 }
 
 const STATION_CSV_RELATIVE_PATHS: Readonly<
@@ -423,7 +426,7 @@ export async function loadLocalHistoricalSeries(
   }
 
   const isHostedServerless = Boolean(
-    process.env.VERCEL?.trim() || process.env.VERCEL_ENV?.trim(),
+    process.env.VERCEL?.trim() || process.env.VERCEL_ENV?.trim() || process.env.VERCEL_TARGET_ENV?.trim(),
   );
   if (isHostedServerless) {
     return unavailableResult(
@@ -529,6 +532,17 @@ export async function loadLocalHistoricalSeries(
       "Não foi possível verificar a estrutura, estação, procedência e unidades do arquivo processado.");
   }
 
+  // Remove unrelated variables before building segments, extrema and conflict records.
+  if (options.browserProjection) {
+    const scope = { provider: "ana", dataset: "historical", stationId: typedStationId.slice(4) } as const;
+    const rain = permitsHydro({ ...scope, variable: "rain" }, "research");
+    const flow = permitsHydro({ ...scope, variable: "flow" }, "research");
+    rawPoints = rawPoints.map(row => ({
+      ...row,
+      rainMm: rain ? row.rainMm : null,
+      dischargeM3s: flow ? row.dischargeM3s : null,
+    }));
+  }
   const prepared = prepareHydrograph(rawPoints, {
     stationId: station.id,
     stationName: station.shortName,
@@ -604,7 +618,7 @@ export async function loadAlignedHourlyWindow(options: {
   }
 
   const isHostedServerless = Boolean(
-    process.env.VERCEL?.trim() || process.env.VERCEL_ENV?.trim(),
+    process.env.VERCEL?.trim() || process.env.VERCEL_ENV?.trim() || process.env.VERCEL_TARGET_ENV?.trim(),
   );
   if (isHostedServerless) {
     return {
@@ -771,24 +785,8 @@ export async function handleLocalSeriesRequest(
     };
   }
 
-  if (Boolean(env.VERCEL?.trim() || env.VERCEL_ENV?.trim())) {
-    return {
-      status: 503,
-      headers: LOCAL_SERIES_NO_STORE_HEADERS,
-      body: {
-        status: "unavailable",
-        eventId,
-        stationId,
-        reasonCode: "blocked_local_data",
-        crosswalkValidated: false,
-        message:
-          "BLOCKED_LOCAL_DATA: leitura de séries históricas em diretório local está desativada no ambiente serverless hospedado.",
-      },
-    };
-  }
-
   const localDataDir = env.FLOODSIM_LOCAL_HYDRO_DATA_DIR;
-  if (!localDataDir || localDataDir.trim().length === 0) {
+  if (!isLocalHistoricalArchiveEnabled(env)) {
     return {
       status: 503,
       headers: LOCAL_SERIES_NO_STORE_HEADERS,
@@ -804,11 +802,22 @@ export async function handleLocalSeriesRequest(
     };
   }
 
+  if (!stationId.startsWith("RHN-") || !permitsHydro({
+    provider: "ana", dataset: "historical", stationId: stationId.slice(4), variable: "stage",
+  }, "research")) {
+    return {
+      status: 403,
+      headers: LOCAL_SERIES_NO_STORE_HEADERS,
+      body: unavailableResult(eventId, stationId, "blocked_authorization", "Consulta não autorizada para esta estação."),
+    };
+  }
+
   const result = await loadLocalHistoricalSeries({
     eventId,
     stationId,
     localDataDir,
     manifestPath: options?.manifestPath,
+    browserProjection: true,
   });
 
   if (result.status === "ready") {

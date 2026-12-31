@@ -40,6 +40,7 @@ type ArchiveDay = {
   crosswalkValidated?: false;
   clockNote: string;
   unresolvedCount: number;
+  yearMismatchCount?: number | null;
   coverage: { first: string; last: string };
   date: string;
   verification?: VerificationFilter;
@@ -141,7 +142,7 @@ export function PrivateIneaHistory() {
     day && (day.verification ?? "all") !== verification,
   );
   const loading = stationPending || datePending || verificationPending;
-  const hideStationDetails = unavailable || stationPending;
+  const hideStationDetails = stationPending;
   const visible = useMemo(
     () => (unavailable || loading || !day ? [] : day.rows),
     [unavailable, loading, day],
@@ -156,13 +157,15 @@ export function PrivateIneaHistory() {
       unresolved: row.conflict > 0,
       qualityFlag: mapRowQualityFlag(row),
     }));
-    return prepareHydrograph(rawPoints, {
+    const result = prepareHydrograph(rawPoints, {
       stationId: day.station,
       stationName: `${day.label} (${day.station}${day.anaFluCrossReference ? ` · ref. ANA ${day.anaFluCrossReference}` : ""})`,
       nativeStageUnit: "cm",
       nominalCadenceMinutes: 15,
       retrospectiveThresholds: [],
     });
+    return day.classification === "synthetic_fixture" && result.status === "ready"
+      ? { ...result, synthetic: true as const } : result;
   }, [day, visible]);
 
   if (!day) return unavailable ? <p role="status">Acervo privado indisponível.</p> : null;
@@ -213,6 +216,13 @@ export function PrivateIneaHistory() {
               ? ` (${countFormat.format(day.unresolvedCount)} registros excluídos da série UTC.)`
               : ""}
           </p>
+          {day.yearMismatchCount != null && day.yearMismatchCount > 0 && (
+            <p className="history-obs-note">
+              No acervo desta estação, {countFormat.format(day.yearMismatchCount)} registros têm ano
+              diferente do indicado pela aba de origem. A divergência ainda precisa de revisão.
+              O filtro de verificação de nível não certifica a data.
+            </p>
+          )}
           <p>
             Régua própria do INEA, com referência vertical pendente de
             confirmação (<code>crosswalkValidated: false</code>). Sem
@@ -268,7 +278,7 @@ export function PrivateIneaHistory() {
         )}
       </div>
 
-      {!hideStationDetails && day.summary && !loading && (
+      {!hideStationDetails && !unavailable && day.summary && !loading && (
         <p className="history-obs-note">
           <strong>Resumo da janela ({day.date} UTC):</strong>{" "}
           {countFormat.format(day.summary.totalRows)} carimbo(s) ·{" "}

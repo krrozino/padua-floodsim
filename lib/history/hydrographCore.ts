@@ -439,6 +439,28 @@ export function sliceHydrographInterval(
 
 type ReadyHydrograph = Extract<PreparedHydrographResult, { status: "ready" }>;
 
+/** Keep suspect readings available for inspection, outside the usable curve. */
+export function partitionHydrographByQuality(hydrograph: ReadyHydrograph) {
+  const runs: ValidatedHydrographPoint[][] = [];
+  const suspect: ValidatedHydrographPoint[] = [];
+  for (const { points } of hydrograph.segments) {
+    let current: ValidatedHydrographPoint[] | undefined;
+    for (const point of points) {
+      if (point.qualityFlag === "suspect") {
+        current = undefined;
+        suspect.push(point);
+      } else {
+        if (!current) {
+          current = [];
+          runs.push(current);
+        }
+        current.push(point);
+      }
+    }
+  }
+  return { runs, suspect };
+}
+
 function* usablePairs(hydrograph: ReadyHydrograph) {
   for (const { points } of hydrograph.segments) {
     for (let index = 1; index < points.length; index += 1) {

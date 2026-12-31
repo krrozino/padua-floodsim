@@ -1,5 +1,6 @@
 import type { HydroSeries } from "../hydro/seriesContract.ts";
-import type { PreparedHydrographResult } from "./hydrographCore.ts";
+import { ANA_STATION_ID } from "../hydro/anaContract.ts";
+import type { PreparedHydrographResult, TimestampConflictCandidate } from "./hydrographCore.ts";
 import { parseHistoricalUtcIso } from "./normalize.ts";
 import type { PublicHistoryEvent } from "./publicHistory.ts";
 
@@ -28,7 +29,7 @@ export function historyQueryPath(query: SeriesQuery) {
 
 export function localStationsForEvent(event: PublicHistoryEvent) {
   return event.stations.filter(({ stationId, status, hasVerifiedMeasurement }) =>
-    stationId.startsWith("RHN-") && status === "reviewed" && hasVerifiedMeasurement
+    stationId === `RHN-${ANA_STATION_ID}` && status === "reviewed" && hasVerifiedMeasurement
   );
 }
 
@@ -39,6 +40,36 @@ export type LocalReplay = {
   sourceSha256: string;
 };
 
+function isValidLocalGraph(graph: LocalReplay["hydrograph"] | undefined, stationId: string) {
+  if (graph?.status !== "ready" || graph.synthetic || graph.stationId !== stationId ||
+      stationId !== `RHN-${ANA_STATION_ID}` || graph.nativeStageUnit !== "cm" ||
+      !Number.isFinite(graph.nominalCadenceMinutes) || graph.nominalCadenceMinutes <= 0 ||
+      !Number.isFinite(graph.maxGapThresholdMinutes) || graph.maxGapThresholdMinutes <= 0 ||
+      !Array.isArray(graph.points) || graph.points.length < 2 ||
+      !Array.isArray(graph.conflicts) || !Array.isArray(graph.retrospectiveThresholds)) return false;
+
+  // The viewer rebuilds segments, gaps and metrics from these normalized points.
+  return graph.points.every((p, index) =>
+    p?.index === index && typeof p.timestampUtc === "string" &&
+    Number.isFinite(p.epochMs) && parseHistoricalUtcIso(p.timestampUtc) === p.epochMs &&
+    (index === 0 || p.epochMs > graph.points[index - 1].epochMs) &&
+    typeof p.followsMissingSample === "boolean" &&
+    Number.isFinite(p.stageCm) && p.stageCm >= 0 &&
+    (p.rainMm === null || (Number.isFinite(p.rainMm) && p.rainMm >= 0)) &&
+    (p.dischargeM3s == null || (Number.isFinite(p.dischargeM3s) && p.dischargeM3s >= 0)) &&
+    ["valid", "adjusted", "suspect"].includes(p.qualityFlag)
+  ) && graph.conflicts.every(c =>
+    Number.isFinite(c?.epochMs) && parseHistoricalUtcIso(c.timestampUtc) === c.epochMs &&
+    Array.isArray(c.candidates) && c.candidates.every((candidate: TimestampConflictCandidate) =>
+      candidate && (candidate.stageCm === null || Number.isFinite(candidate.stageCm))
+    )
+  ) && graph.retrospectiveThresholds.every(t =>
+    t?.stationId === stationId && Number.isFinite(t.stageCm) &&
+    typeof t.source === "string" && typeof t.referenceDate === "string" &&
+    typeof t.label === "string" && typeof t.nativeDisplayLabel === "string"
+  );
+}
+
 export function isRequestedLocalReplay(body: unknown, eventId: string, stationId: string): body is LocalReplay {
   if (typeof body !== "object" || body === null) return false;
   const data = body as Record<string, unknown>;
@@ -47,9 +78,7 @@ export function isRequestedLocalReplay(body: unknown, eventId: string, stationId
     data.crosswalkValidated === false && data.datumContinuityVerified === false &&
     data.canExport === false && data.eventId === eventId && data.stationId === stationId &&
     typeof data.sourceSha256 === "string" && /^[0-9a-f]{64}$/i.test(data.sourceSha256) &&
-    graph?.status === "ready" && !graph.synthetic && graph.stationId === stationId &&
-    Array.isArray(graph.points) && graph.points.length >= 2 &&
-    Array.isArray(graph.conflicts) && Array.isArray(graph.retrospectiveThresholds);
+    isValidLocalGraph(graph, stationId);
 }
 
 type Summary = HydroSeries["summaries"][number];

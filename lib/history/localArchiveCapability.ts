@@ -2,7 +2,7 @@ export function isLocalHistoricalArchiveEnabled(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): boolean {
   const isHostedServerless = Boolean(
-    env.VERCEL?.trim() || env.VERCEL_ENV?.trim(),
+    env.VERCEL?.trim() || env.VERCEL_ENV?.trim() || env.VERCEL_TARGET_ENV?.trim(),
   );
   if (isHostedServerless) {
     return false;

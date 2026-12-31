@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { displayHistoricalInstant } from "../../../lib/history/normalize.ts";
 import {
-  prepareHydrograph, prepareSyntheticAnaHydrograph, summarizeHydrograph,
+  partitionHydrographByQuality, prepareHydrograph, prepareSyntheticAnaHydrograph, summarizeHydrograph,
   summarizeRetrospectiveThresholds, type RawHydrographPoint,
 } from "../../../lib/history/hydrographCore.ts";
 import {
@@ -10,7 +10,7 @@ import {
 } from "../../../lib/history/historicalSeries.ts";
 import { isLocalHistoryRequest } from "../../../lib/history/localArchiveCapability.ts";
 import { exportHydrographSeries, type ExportProvenanceInput } from "../../../lib/history/exportFormats.ts";
-import { summarizePrivateIneaDay } from "../../../lib/history/privateIneaArchive.ts";
+import { recordedYearMismatches, summarizePrivateIneaDay } from "../../../lib/history/privateIneaArchive.ts";
 import { ANA_ATTRIBUTION, ANA_STATION_NAME } from "../../../lib/hydro/anaContract.ts";
 import { ANA_ARCHIVE_VERSION } from "../../../lib/hydro/anaArchive.ts";
 import { isHydroSeries, type HydroSeries } from "../../../lib/hydro/seriesContract.ts";
@@ -68,6 +68,9 @@ test("pair coverage, peak and rates exclude suspect points, conflicts and gaps w
   assert.equal(metrics.fallCmH, -4);
   assert.equal(metrics.timeToPeakMs, 75 * 60_000);
   assert.equal(graph.points.some((p) => p.stageCm === 999), true);
+  const display = partitionHydrographByQuality(graph);
+  assert.deepEqual(display.suspect.map(p => p.stageCm), [999]);
+  assert.deepEqual(display.runs.map(run => run.map(p => p.stageCm)), [[0,8],[1],[22,21],[4]]);
 });
 
 test("rain is not summed without complete, documented increments and reported flow stays distinct", () => {
@@ -134,6 +137,7 @@ test("the event and station in a local replay must be the requested pair, indepe
       {stationId:station.stationId,status:"reviewed",hasVerifiedMeasurement:true},
       {stationId:"INEA-213042120",status:"reviewed",hasVerifiedMeasurement:true},
       {stationId:"RHN-58788600",status:"flatline",hasVerifiedMeasurement:false},
+      {stationId:"RHN-58770000",status:"reviewed",hasVerifiedMeasurement:true},
     ],
   });
   assert.equal(available.length, 1);
@@ -141,6 +145,8 @@ test("the event and station in a local replay must be the requested pair, indepe
     crosswalkValidated:false, datumContinuityVerified:false, sourceSha256:"0".repeat(64), canExport:false,
     hydrograph:prepareHydrograph([point(0,10),point(15,12)], station) };
   assert.equal(isRequestedLocalReplay(local,"a",station.stationId), true);
+  assert.equal(isRequestedLocalReplay({...local,hydrograph:{...local.hydrograph,points:[null,null]}},"a",station.stationId), false);
+  assert.equal(isRequestedLocalReplay({...local,hydrograph:{...local.hydrograph,nativeStageUnit:"m"}},"a",station.stationId),false);
   assert.equal(isRequestedLocalReplay(local,"b",station.stationId), false);
   assert.equal(isRequestedLocalReplay({...local,canExport:true},"a",station.stationId), false);
   assert.equal(isRequestedLocalReplay(local,"a","INEA-213042120"), false);
@@ -154,6 +160,9 @@ test("synthetic replay exports include method and coverage, unknown or inconsist
     sourceOffset:"UTC", source:"Fixture", crosswalkValidated:false,
   };
   for (const format of ["metadata","csv","json","markdown"] as const) {
+    const unmarked = prepareHydrograph([point(0,0), point(15,3)], station);
+    assert.equal(exportHydrographSeries(unmarked,provenance,format).status,"blocked");
+    assert.equal(exportHydrographSeries(graph,{...provenance,unit:"m"},format).status,"blocked");
     const result = exportHydrographSeries(graph, provenance, format);
     assert.equal(result.status, "ready");
     assert.match(result.content,/hydrograph-pairs-v1/);
@@ -172,7 +181,18 @@ test("private INEA summaries do not let conflicts or unverified readings become 
   const result = summarizePrivateIneaDay([
     baseRow, {...baseRow,time:at(15),raw:222,conflict:1},
     {...baseRow,time:at(30),raw:999,verificationState:"unverified"},
+    {...baseRow,time:at(45),raw:999,quality:"suspeito"},
   ]);
   assert.equal(result.conflictRows, 1);
+  assert.equal(result.verifiedRows, 1);
+  assert.equal(result.unverifiedRows, 3);
   assert.equal(result.maxStageCm, 0);
+});
+
+test("the private clock audit uses sheet evidence and does not invent zero for an unknown count", () => {
+  assert.equal(recordedYearMismatches('{"2000":{"year_mismatch":2},"2001":{"year_mismatch":1}}'),3);
+  assert.equal(recordedYearMismatches('{"2000":{"year_mismatch":0}}'),0);
+  for (const missing of [undefined, "{}", "[]", "invalid", '{"2000":{}}', '{"2000":{"year_mismatch":-1}}']) {
+    assert.equal(recordedYearMismatches(missing), null);
+  }
 });

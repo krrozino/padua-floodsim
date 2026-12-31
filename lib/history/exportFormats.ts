@@ -98,11 +98,12 @@ function checkAuthorization(
     };
   }
   const synthetic = provenance.classification === "synthetic";
-  if (provenance.authorizationStatus !== (synthetic ? "synthetic" : "authorized") ||
+  if (provenance.crosswalkValidated !== false ||
+      provenance.authorizationStatus !== (synthetic ? "synthetic" : "authorized") ||
       (hydrograph.status === "ready" &&
        (hydrograph.stationId !== provenance.stationId ||
         hydrograph.nativeStageUnit !== provenance.unit ||
-        (hydrograph.synthetic && !synthetic)))) {
+        (hydrograph.synthetic === true) !== synthetic))) {
     return {
       status: "blocked",
       reasonCode: "blocked_authorization",

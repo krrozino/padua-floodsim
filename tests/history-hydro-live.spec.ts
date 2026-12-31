@@ -57,9 +57,19 @@ test("Histórico consulta apenas a pedido, distingue demonstração e preserva i
     await page.setViewportSize({width,height});
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     expect(await a.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-    if (width === 1440 || width === 390) {
-      await a.scrollIntoViewIfNeeded();
-      await page.screenshot({path:test.info().outputPath("historico-" + width + ".png")});
-    }
+    const clipped = await a.locator("select").evaluateAll(fields => {
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      return fields.filter(field => {
+        const style = getComputedStyle(field);
+        ctx.font = style.font;
+        const text = (field as HTMLSelectElement).selectedOptions[0].text;
+        return ctx.measureText(text).width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + 18 > field.clientWidth;
+      }).map(field => field.parentElement?.querySelector("span")?.textContent);
+    });
+    expect(clipped, `Rótulos cortados em ${width}x${height}`).toEqual([]);
+    await a.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top -
+      document.querySelector(".topbar")!.getBoundingClientRect().bottom - 8));
+    const size = width === 1024 ? width + "x" + height : String(width);
+    await page.screenshot({path:test.info().outputPath("historico-" + size + ".png")});
   }
 });

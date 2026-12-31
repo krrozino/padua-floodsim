@@ -23,6 +23,8 @@ type Result =
 
 const levels = new Intl.NumberFormat("pt-BR", {maximumFractionDigits: 4});
 const metres = (value: number | null | undefined) => value == null ? "—" : levels.format(value) + " m";
+const validCount = (n: number) => n === 1 ? "1 leitura válida" : `${n} leituras válidas`;
+const conflicts = (n: number) => n === 1 ? "1 conflito" : `${n} conflitos`;
 const dateStyle = {
   border: "1px solid #cbd5e1", borderRadius: 8, padding: "7px 10px",
   fontSize: 13, width: "100%", minWidth: 0, minHeight: 40,
@@ -38,11 +40,18 @@ function SummaryReplay({ data, selection }: Readonly<{ data: HydroSeries; select
   const reading = slot.summary;
   const last = slots.length - 1;
   const synthetic = data.sourceClassification === "synthetic";
-  const interval = data.resolution === "hour" ? "horas" : "dias";
+  const interval = data.resolution === "hour" ? "hora" : "dia";
   const stamp = (epoch: number) => displayHistoricalInstant(epoch, utc);
+  const zone = utc ? "UTC" : "America/Sao_Paulo";
+  const axis = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: zone, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+  const readout = reading?.valid
+    ? `${metres(reading.minM)} a ${metres(reading.maxM)} · ${validCount(reading.valid)} de ${reading.count}`
+    : "Lacuna · sem leitura válida";
   const base = minimumM ?? 0;
-  const span = Math.max(0.01, (peak?.maxM ?? base) - base);
-  const y = (value: number) => 146 - (value - base) / span * 125;
+  const span = (peak?.maxM ?? base) - base;
+  const y = (value: number) => span === 0 ? 84 : 146 - (value - base) / span * 125;
   const step = 570 / slots.length;
   const x = (index: number) => 70 + (index + 0.5) * step;
   useEffect(() => {
@@ -58,6 +67,7 @@ function SummaryReplay({ data, selection }: Readonly<{ data: HydroSeries; select
     <div className="hydrograph-viewer" data-series-classification="derived">
       <div role="note" className={`hydrograph-origin-banner ${synthetic ? "is-synthetic" : "is-local-authorized"}`}>
         <strong>{synthetic ? "Resumos de dados sintéticos · demonstração" : "Resumos derivados de observações"}</strong>
+        <span className="hydrograph-origin-pill">Nível por {interval} · agregação em UTC</span>
         <span>{data.stationName} · RHN {data.stationId} · {data.attribution}</span>
       </div>
       <div className="hydrograph-summary-row" style={responsive}>
@@ -69,18 +79,18 @@ function SummaryReplay({ data, selection }: Readonly<{ data: HydroSeries; select
         <div><span>Mínimo</span><strong>{metres(minimumM)}</strong></div>
         <div>
           <span>Intervalos com leitura</span>
-          <strong>{represented} de {slots.length} {interval}</strong>
-          <small>{selection.valid} leituras válidas · {selection.conflicts} conflitos</small>
+          <strong>{represented} de {slots.length} {interval}{slots.length > 1 ? "s" : ""}</strong>
+          <small>{validCount(selection.valid)} · {conflicts(selection.conflicts)}</small>
         </div>
       </div>
       <p className="history-section-caption">
-        Cada barra vai do mínimo ao máximo em metros. Cinza indica intervalo sem leitura válida.
+        Cada barra vai do mínimo ao máximo em metros. Vermelho marca o pico e cinza indica intervalo sem leitura válida.
         A presença de um resumo não comprova cobertura integral.
       </p>
       <svg viewBox="0 0 650 165" role="img" className="hydrograph-svg"
         aria-label={`Faixa de nível por ${interval} · ${data.stationName} · ${data.stationId}`}>
-        <text x={4} y={22} fontSize={13}>{metres(peak?.maxM)}</text>
-        <text x={4} y={147} fontSize={13}>{metres(minimumM)}</text>
+        <text x={4} y={span === 0 ? 89 : 22} fontSize={15}>{metres(peak?.maxM)}</text>
+        {span !== 0 && <text x={4} y={147} fontSize={15}>{metres(minimumM)}</text>}
         {slots.map(({ epochMs, summary }, i) => {
           const hasData = summary && summary.valid > 0 && summary.maxM !== null && summary.minM !== null;
           return (
@@ -92,11 +102,15 @@ function SummaryReplay({ data, selection }: Readonly<{ data: HydroSeries; select
             </line>
           );
         })}
-        <line x1={x(cursor)} x2={x(cursor)} y1="8" y2="155" stroke="#112d51" strokeWidth="2" />
+        <line x1={x(cursor)} x2={x(cursor)} y1="8" y2="155" stroke="#112d51" strokeWidth="2" pointerEvents="none" />
       </svg>
+      <div style={{display:"flex", justifyContent:"space-between", fontSize:12, color:"#475569", flexWrap:"wrap"}}>
+        <time dateTime={data.from}>{axis.format(slots[0].epochMs)}</time>
+        {last > 0 && <time dateTime={new Date(slots[last].epochMs).toISOString()}>{axis.format(slots[last].epochMs)}</time>}
+      </div>
       <div className="hydrograph-replay-bar">
         <input type="range" aria-label="Cursor dos resumos" min={0} max={last} value={cursor}
-          aria-valuetext={stamp(slot.epochMs)} disabled={last === 0}
+          aria-valuetext={`${stamp(slot.epochMs)} · ${readout}`} disabled={last === 0}
           onChange={(e) => { setPlaying(false); setCursor(Number(e.target.value)); }} />
         <div className="hydrograph-replay-buttons">
           <button className="stage-chip" type="button" disabled={last === 0}
@@ -108,13 +122,12 @@ function SummaryReplay({ data, selection }: Readonly<{ data: HydroSeries; select
           </button>
         </div>
         <p className="hydrograph-cursor-readout" role="status">
-          {stamp(slot.epochMs)} · {reading?.valid
-            ? `${metres(reading.minM)} a ${metres(reading.maxM)} · ${reading.valid} leituras válidas de ${reading.count}`
-            : "Lacuna · sem leitura válida"}
-          {reading && ` · ${reading.conflicts} conflitos`}
+          {stamp(slot.epochMs)} · {readout}
+          {reading && ` · ${conflicts(reading.conflicts)}`}
+          {reading?.maxGapMs != null && ` · Maior intervalo entre leituras válidas neste resumo de ${levels.format(reading.maxGapMs / 60_000)} min`}
         </p>
         <p className="history-section-caption">
-          {utc ? "UTC" : "America/Sao_Paulo"} · Os horários marcam o início de cada intervalo agregado em UTC.
+          {zone} · O eixo e o cursor marcam o início de cada intervalo agregado em UTC.
           Sem cálculo de duração por limiar a partir de extremos. Exportação bloqueada.
           {" "}{data.summaries[0]?.version}
         </p>
@@ -197,10 +210,10 @@ function PeriodSelection({ history, initial, localAvailable, side }: Readonly<{
   return (
     <section className="history-compare-event-card" aria-label={"Série " + side} style={{minWidth: 0, overflowWrap: "anywhere"}}>
       <h4>Série {side}</h4>
-      <div className="history-compare-selectors" style={responsive}>
+      <div className="history-compare-selectors" style={{gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 226px), 1fr))", marginBottom: 4}}>
         <label className="history-filter-field">
           <span className="history-filter-label">Intervalo documental</span>
-          <select value={eventId} onChange={(e) => selectEvent(e.target.value)}>
+          <select title={event?.title ?? "Período personalizado"} value={eventId} onChange={(e) => selectEvent(e.target.value)}>
             <option value="">Período personalizado</option>
             {history.events.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
           </select>
@@ -208,7 +221,7 @@ function PeriodSelection({ history, initial, localAvailable, side }: Readonly<{
         <label className="history-filter-field">
           <span className="history-filter-label">Fonte e estação</span>
           <select value={local} onChange={(e) => { cancel(); setLocal(e.target.value); }}>
-            <option value="">ANA · Pádua II · 58790002 · resumos</option>
+            <option value="">ANA · Pádua II · 58790002</option>
             {localStations.map(({ stationId }) => (
               <option key={stationId} value={stationId}>
                 Acervo local · {stationId} · {history.stations.find((s) => s.id === stationId)?.name}
@@ -216,7 +229,9 @@ function PeriodSelection({ history, initial, localAvailable, side }: Readonly<{
             ))}
           </select>
         </label>
-        {!local && <>
+      </div>
+      {!local && (
+        <div className="history-compare-selectors" style={responsive}>
           <label className="history-filter-field">
             <span className="history-filter-label">Resolução do nível</span>
             <select value={resolution} onChange={(e) => { cancel(); setResolution(e.target.value === "hour" ? "hour" : "day"); }}>
@@ -232,8 +247,8 @@ function PeriodSelection({ history, initial, localAvailable, side }: Readonly<{
             <span className="history-filter-label">Último dia UTC</span>
             <input type="date" style={dateStyle} value={end} onChange={(e) => { selectEvent(""); setEnd(e.target.value); }} />
           </label>
-        </>}
-      </div>
+        </div>
+      )}
       {local ? <p className="history-section-caption">Janela do acervo processado. Use os controles do replay para selecionar o recorte.</p>
         : !query && <p role="status">Escolha de 1 a 31 dias em ordem cronológica.</p>}
       <button type="button" className="secondary-action-btn" disabled={(!local && !query) || result?.kind === "loading"} onClick={load}>
@@ -282,6 +297,7 @@ export function HistoricalSeriesPanel({ history, explore, localAvailable }: Read
       </p>
       <p className="history-section-caption">
         {gaugeCaveat} Os gráficos têm escalas independentes. Compare o tempo, a cobertura e as variações de cada recorte.
+        Trechos sem leitura ou com sinal constante suspeito exigem revisão da qualidade antes de comparar eventos.
       </p>
       <button type="button" className="stage-chip" aria-pressed={compare} onClick={() => setCompare(!compare)}>
         {compare ? "Fechar segunda série" : "Comparar outro recorte"}
