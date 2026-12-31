@@ -347,7 +347,7 @@ function filterSnapshotSubWindow(
       ...snapshot,
       rows: snapshot.rows.filter((row) => {
         const ms = Date.parse(`${row.measuredAt}Z`);
-        return Number.isFinite(ms) && newestClockMs - ms <= windowMs;
+        return Number.isFinite(ms) && newestClockMs - ms < windowMs;
       }),
     };
   }
@@ -355,7 +355,7 @@ function filterSnapshotSubWindow(
   return {
     ...snapshot,
     rows: snapshot.rows.filter(
-      (row) => referenceMs - Date.parse(row.measuredAt) <= windowMs,
+      (row) => referenceMs - Date.parse(row.measuredAt) < windowMs,
     ),
   };
 }
@@ -629,7 +629,8 @@ export async function handleHydroObservationsRequest(
       status: enriched.status === "unavailable" ? 503 : 200,
       body: {...enriched, attribution: ANA_ATTRIBUTION, stationName: ANA_STATION_NAME,
         stationId: ANA_STATION_ID, canExport: false, crosswalkValidated: false,
-        metrics: computeLiveMetrics(filteredSnapshot, query.range === "6h" ? 6 : query.range === "12h" ? 12 : 24)},
+        // Keep the authorized reference for exact deltas even when it precedes the display window.
+        metrics: computeLiveMetrics(baseReading.snapshot, query.range === "6h" ? 6 : query.range === "12h" ? 12 : 24)},
       headers: noStoreHeaders,
     };
   }

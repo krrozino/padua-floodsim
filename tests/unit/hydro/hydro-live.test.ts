@@ -145,6 +145,36 @@ test("summary endpoint bounds intervals, reports partial/empty windows and rejec
   assert.equal(empty.body.status,"empty");
 });
 
+test("a delayed measurement keeps the exact 6h or 12h reference without enlarging the returned window", async () => {
+  const env = { FLOODSIM_ANA_MODE: "demo" };
+  for (const hours of [6, 12]) {
+    const result = await handleHydroObservationsRequest(
+      new URLSearchParams({ provider: "ana", station: ANA_STATION_ID, range: hours + "h" }), env, now,
+    );
+    assert.equal(result.status, 200);
+    const response = result.body as { snapshot: AnaSnapshot; metrics: ReturnType<typeof computeLiveMetrics> };
+    assert.equal(response.snapshot.rows.length, hours * 4);
+    assert.equal(response.metrics.received, hours * 4);
+    assert.equal(response.metrics.deltasCm[hours === 6 ? "6h" : "12h"], hours === 6 ? -158 : -176);
+    assert.equal(response.metrics.deltasCm["24h"], null);
+  }
+});
+
+test("rejects shifted UTC summaries and impossible counts, gaps and extrema", async () => {
+  const query = new URLSearchParams({ provider:"ana", station:ANA_STATION_ID, variable:"stage", resolution:"day",
+    from:"2026-12-30T00:00:00.000Z", to:"2027-01-02T00:00:00.000Z" });
+  const { body } = await querySeries(query, { FLOODSIM_ANA_MODE:"demo" }, now);
+  assert.ok(isHydroSeries(body));
+  const original = body.summaries[0];
+  for (const altered of [
+    {startUtc:"2026-12-31T00:15:00.000Z", endUtc:"2027-01-01T00:15:00.000Z"},
+    {count:1, valid:1}, {maxGapMs:0}, {maxGapMs:86_400_000}, {maxGapMs:null},
+    {peakAt:original.firstAt, firstM:original.minM}, {firstAt:original.lastAt, peakAt:original.lastAt},
+  ]) {
+    assert.equal(isHydroSeries({...body, summaries:[{...original, ...altered}]}), false);
+  }
+});
+
 test("INEA synthetic XML is bounded, inert, and rejects ambiguous envelopes and invalid UTF-8",async()=>{
   const xml=readFileSync("tests/fixtures/hydro/inea-213042120-synthetic.xml","utf8");
   const options={now:new Date("2026-06-15T17:55:00Z")};

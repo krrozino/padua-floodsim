@@ -38,7 +38,7 @@ export function StationSelector({
   selected: "ana" | "inea";
   onSelect: (station: "ana" | "inea") => void;
 }) {
-  const { reading, problem, checkedAt } = monitoring;
+  const { reading, problem, checkedAt, ageMinutes } = monitoring;
   const snapshot = reading?.snapshot;
   const latest = snapshot?.rows.find(row => row.stageM !== null && !row.conflict);
   const synthetic = reading?.classification === "synthetic";
@@ -70,21 +70,23 @@ export function StationSelector({
           <span className={styles.bar}>
             <strong>ANA · {ANA_STATION_ID}</strong>
             <span className={`hydro-status-pill ${reading?.status ?? ""}`}>
-              {synthetic && "Demonstração sintética · "}{status}
+              <i aria-hidden="true" />{synthetic && "Demonstração sintética · "}{status}
             </span>
           </span>
           <strong className={styles.name}>{ANA_STATION_NAME}</strong>
           <span className={styles.headline}>
             <b>{latest?.stageM != null ? `${level.format(latest.stageM)} m` : "—"}</b>
             <span>
-              {DIRECTION_LABELS[metrics.direction]}
+              {latest ? `Tendência · ${DIRECTION_LABELS[metrics.direction]}` : "Sem leitura disponível"}
               {delta !== null && ` · ${variation.format(delta)} cm em 1 h`}
             </span>
           </span>
-          <span>{synthetic ? "Medição simulada" : "Medição"} · {unknownTime
-            ? latest?.measuredAt.replace("T", " ").slice(0, 16) + " (fonte)"
-            : shortDate(latest?.measuredAt)}</span>
-          <span>{synthetic ? "Geração" : "Consulta à fonte"} · {shortDate(snapshot?.retrievedAt)}</span>
+          <span>{synthetic ? "Medição simulada" : "Medição"} · {unknownTime && latest
+            ? latest.measuredAt.replace("T", " ").slice(0, 16) + " (fonte)"
+            : shortDate(latest?.measuredAt)}{ageMinutes !== null && ` · há ${ageMinutes} min`}</span>
+          <span>{synthetic ? "Geração" : "Consulta à fonte"} · {shortDate(snapshot?.retrievedAt)}
+            {metrics.coveragePercent !== null && ` · Cobertura em 24 h de ${metrics.coveragePercent.toLocaleString("pt-BR")}%`}
+          </span>
           <span className={styles.note}>{ANA_ATTRIBUTION}</span>
         </button>
         <button
@@ -100,7 +102,7 @@ export function StationSelector({
           </span>
           <strong className={styles.name}>Santo Antônio de Pádua</strong>
           <span className={styles.headline}><b>—</b><span>Sem leitura disponível</span></span>
-          <span>Coleta automática desativada. Sem medição ou consulta recente no FloodSim.</span>
+          <span>Coleta automática desativada. Sem consulta recente no FloodSim.</span>
           <span>Variação e tendência indisponíveis.</span>
           <span className={styles.note}>INEA · Sistema de Alerta de Cheias</span>
         </button>

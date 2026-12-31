@@ -105,11 +105,19 @@ for (const vp of VIEWPORTS) {
     ).evaluateAll(elements => elements.filter(el => el.scrollWidth > el.clientWidth + 1)
       .map(el => el.className));
     expect(clipped, `Conteúdo cortado em ${vp.name}`).toEqual([]);
+    const header = page.locator(".topbar");
+    if (vp.width === 390) expect(await header.evaluate(el => el.clientHeight)).toBeLessThan(130);
+    await page.mouse.move(0, 0);
+    const size = vp.width === 1024 ? vp.width + "x" + vp.height : String(vp.width);
+    await page.screenshot({ path: test.info().outputPath("monitoramento-" + size + ".png") });
     if ([390, 1440].includes(vp.width)) {
-      await page.screenshot({ path: test.info().outputPath("monitoramento-" + vp.width + ".png") });
-      await monitoringCard.locator(".rio-agora-chart-panel").screenshot({
-        path: test.info().outputPath("hidrograma-" + vp.width + ".png"),
+      const chart = monitoringCard.locator(".rio-agora-chart-panel");
+      const clip = await chart.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        return {x: rect.left + window.scrollX, y: rect.top + window.scrollY, width:rect.width, height:rect.height};
       });
+      await page.evaluate(() => window.scrollTo(0,0));
+      await page.screenshot({fullPage:true, clip, path:test.info().outputPath("hidrograma-" + vp.width + ".png")});
     }
     expect(disallowedExternalUrls).toEqual([]);
     expect(pageErrors).toEqual([]);

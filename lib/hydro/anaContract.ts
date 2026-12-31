@@ -126,6 +126,12 @@ function isOptionalTimestamp(value: unknown, unconfirmed: boolean): boolean {
 }
 
 export function isAnaSnapshot(value: unknown): value is AnaSnapshot {
+  return validSnapshot(value, null);
+}
+
+type ArchiveBounds = { from: number; to: number };
+
+function validSnapshot(value: unknown, archive: ArchiveBounds | null): value is AnaSnapshot {
   if (!value || typeof value !== "object") return false;
   const snapshot = value as Partial<AnaSnapshot>;
   if (
@@ -133,10 +139,11 @@ export function isAnaSnapshot(value: unknown): value is AnaSnapshot {
     snapshot.stationId !== ANA_STATION_ID ||
     !isAnaOffset(snapshot.sourceOffset) ||
     !isUtcIsoTimestamp(snapshot.retrievedAt) ||
-    !Array.isArray(snapshot.rows) || snapshot.rows.length > ANA_MAX_ROWS
+    !Array.isArray(snapshot.rows) || snapshot.rows.length > (archive ? 4000 : ANA_MAX_ROWS)
   ) return false;
 
   const unconfirmed = snapshot.sourceOffset === ANA_UNCONFIRMED_OFFSET;
+  if (archive && (snapshot.classification !== "synthetic" || unconfirmed || !snapshot.rows.length)) return false;
   if (!isOptionalTimestamp(snapshot.publishedAt, unconfirmed)) return false;
   if (
     snapshot.endpointKind !== undefined &&
@@ -195,7 +202,8 @@ export function isAnaSnapshot(value: unknown): value is AnaSnapshot {
       return false;
     }
     const timestamp = Date.parse(measuredAt);
-    if (timestamp > retrievedAt || timestamp < retrievedAt - ANA_WINDOW_MS || timestamp >= previous) {
+    if (timestamp > retrievedAt || timestamp < (archive?.from ?? retrievedAt - ANA_WINDOW_MS) ||
+        (archive && timestamp > archive.to) || timestamp >= previous) {
       return false;
     }
     previous = timestamp;
@@ -204,6 +212,39 @@ export function isAnaSnapshot(value: unknown): value is AnaSnapshot {
 }
 
 export function isAnaReading(value: unknown): value is AnaReading {
+  return validReading(value, null);
+}
+
+/** Local synthetic archive only. Never relax the 24 h operational projection. */
+export function isSyntheticArchiveReading(
+  value: unknown,
+  range: "7d" | "30d" | "custom",
+  referenceMs: number,
+  customFrom?: string,
+  customTo?: string,
+): value is AnaReading {
+  if (!Number.isFinite(referenceMs)) return false;
+  let from: number;
+  let to: number;
+  if (range === "custom") {
+    if (!isUtcIsoTimestamp(customFrom) || !isUtcIsoTimestamp(customTo)) return false;
+    from = Date.parse(customFrom);
+    to = Date.parse(customTo);
+    if (to <= from || to - from > 30 * ANA_WINDOW_MS) return false;
+  } else if (range === "7d" || range === "30d") {
+    to = referenceMs;
+    from = to - (range === "7d" ? 7 : 30) * ANA_WINDOW_MS;
+  } else {
+    return false;
+  }
+  return validReading(value, {from, to}) && value.classification === "synthetic" &&
+    value.status !== "unavailable" && value.timezoneConfirmed === true &&
+    value.crosswalkValidated === false && value.availableRanges?.includes(range) === true &&
+    !!value.snapshot && Date.parse(value.snapshot.retrievedAt) <= referenceMs &&
+    value.snapshot.rows.some(row => row.stageM !== null && !row.conflict);
+}
+
+function validReading(value: unknown, archive: ArchiveBounds | null): value is AnaReading {
   if (!value || typeof value !== "object") return false;
   const {
     status,
@@ -229,5 +270,5 @@ export function isAnaReading(value: unknown): value is AnaReading {
   if (!isOptionalTimestamp(publishedAt,unconfirmed) || !validRain((value as AnaReading).rainfall,unconfirmed)) return false;
   if (snapshot === null) return status === "unavailable";
   return (status === "fresh" || status === "stale" || status === "unavailable") &&
-    isAnaSnapshot(snapshot) && snapshot.classification === classification;
+    validSnapshot(snapshot, archive) && snapshot.classification === classification;
 }

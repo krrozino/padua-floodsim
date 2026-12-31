@@ -45,9 +45,7 @@ export function MonitoringSection({
           <div>
             <h2 id="monitoring-page-title">Monitoramento do Rio Pomba</h2>
             <p>
-              Rio Agora · Monitoramento experimental quase em tempo real quando
-              há dados disponíveis. Horários de Brasília (America/Sao_Paulo),
-              salvo indicação em contrário.
+              Rio Agora · Monitoramento experimental. Horários de Brasília, salvo indicação de UTC.
             </p>
           </div>
           <button
@@ -60,8 +58,7 @@ export function MonitoringSection({
         </header>
 
         <div className="official-notice-banner" role="note">
-          <strong>Aviso importante:</strong> Esta plataforma não substitui os
-          alertas e as orientações dos órgãos oficiais. Em caso de emergência,
+          <strong>Esta plataforma não substitui os alertas oficiais.</strong> Em caso de emergência,
           consulte a Defesa Civil Municipal, o INEA e o SGB.
         </div>
 

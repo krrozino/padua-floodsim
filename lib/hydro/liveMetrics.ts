@@ -1,4 +1,4 @@
-import { ANA_UNCONFIRMED_OFFSET, type AnaSnapshot } from "./anaContract.ts";
+import { ANA_UNCONFIRMED_OFFSET, ANA_WINDOW_MS, type AnaSnapshot } from "./anaContract.ts";
 import { computeExactRateCmPerHour, isUtcIsoTimestamp } from "./temporalContract.ts";
 
 const minute = 60_000;
@@ -10,8 +10,8 @@ type Direction = "rising" | "falling" | "stable" | "indeterminate";
 // In the absence of an instrument specification, cadence is accepted only for
 // the fixture or when at least 4 consecutive intervals agree on a grid.
 function grid(points: Point[], demo: boolean) {
-  if (demo) return 15 * minute;
   const intervals = points.slice(1).map((p,i) => p.time - points[i].time);
+  if (demo) return intervals.every(n => n % (15 * minute) === 0) ? 15 * minute : null;
   const step = Math.min(...intervals);
   if (step < minute || step > 60 * minute || step % minute ||
       intervals.some(n => n % step !== 0)) return null;
@@ -42,14 +42,21 @@ export function computeLiveMetrics(snapshot: AnaSnapshot | null, hours: 6 | 12 |
     }
     const time = Date.parse(r.measuredAt);
     if (time > end) { flags.add("future"); continue; }
-    if (time < start) continue;
-    if (time > start) received++;
+    // A 6 h pair can start 6 h 05 min before retrieval if the last sample is
+    // 5 min old. Keep its reference separate from statistics for (start, end].
+    if (time < end - ANA_WINDOW_MS) continue;
+    const inWindow = time > start;
+    if (inWindow) received++;
     const value = Number.isFinite(r.stageM) && !r.conflict ? r.stageM : null;
-    if (r.conflict) { flags.add("conflict"); conflicts++; }
-    else if (value === null) flags.add("missing");
+    if (inWindow && r.conflict) { flags.add("conflict"); conflicts++; }
+    else if (inWindow && value === null) flags.add("missing");
     if (byTime.has(time)) {
-      if (byTime.get(time) === value) duplicates++;
-      else { flags.add("conflict"); conflicts++; byTime.set(time, null); }
+      if (byTime.get(time) === value) {
+        if (inWindow) duplicates++;
+      } else {
+        if (inWindow) { flags.add("conflict"); conflicts++; }
+        byTime.set(time, null);
+      }
     } else byTime.set(time, value);
   }
   if (duplicates) flags.add("duplicate");
@@ -57,8 +64,9 @@ export function computeLiveMetrics(snapshot: AnaSnapshot | null, hours: 6 | 12 |
     .filter((p):p is Point => p.value !== null).sort((a,b)=>a.time-b.time);
   // Right-closed coverage. A sample on the left boundary is only a delta reference.
   const sample = points.filter(p => p.time > start);
-  const cadence = grid(points, snapshot?.classification === "synthetic");
-  const expected = cadence ? Math.floor((end-start)/cadence) : null;
+  const cadence = flags.has("clock_unknown") || !Number.isFinite(end)
+    ? null : grid(sample, snapshot?.classification === "synthetic");
+  const expected = cadence && (end-start) % cadence === 0 ? (end-start)/cadence : null;
   if (!cadence) flags.add("unknown_cadence");
   const latest = sample.at(-1);
   const values = sample.map(p=>p.value).sort((a,b)=>a-b);
@@ -69,7 +77,8 @@ export function computeLiveMetrics(snapshot: AnaSnapshot | null, hours: 6 | 12 |
   if (!valid) flags.add("no_valid_stage");
   const deltasCm = {} as Record<Delta,number|null>;
   for (const key of Object.keys(windows) as Delta[]) {
-    const ref = latest && byTime.get(latest.time - windows[key]*minute);
+    const ref = latest && windows[key] <= hours * 60
+      ? byTime.get(latest.time - windows[key]*minute) : null;
     deltasCm[key] = latest && ref != null ? Math.round((latest.value-ref)*10000)/100 : null;
   }
   const hour = latest && sample.filter(p=>p.time >= latest.time-60*minute);

@@ -157,10 +157,10 @@ export function filterRowsByRange(
   retrievedAt: string,
   unconfirmedClock: boolean,
 ): readonly AnaStage[] {
-  if (range === "24h" || rows.length === 0) {
+  if (rows.length === 0) {
     return rows;
   }
-  const windowMs = range === "6h" ? 6 * 3_600_000 : 12 * 3_600_000;
+  const windowMs = (range === "6h" ? 6 : range === "12h" ? 12 : 24) * 3_600_000;
   let referenceMs: number | null = null;
   if (unconfirmedClock) {
     for (const row of rows) {
@@ -177,7 +177,7 @@ export function filterRowsByRange(
 
   return rows.filter((row) => {
     const ms = parseStageEpochMs(row.measuredAt, unconfirmedClock);
-    return ms !== null && referenceMs - ms <= windowMs && ms <= referenceMs;
+    return ms !== null && referenceMs - ms < windowMs && ms <= referenceMs;
   });
 }
 
@@ -266,6 +266,7 @@ export function computeRioAgoraWindowMetrics(
   options?: {
     readingRainfall?: AnaRainfallSummary | null;
     rangeRows?: readonly AnaStage[];
+    measurementStepMs?: number;
   },
 ): RioAgoraWindowMetrics {
   const rows = options?.rangeRows ?? snapshot?.rows ?? [];
@@ -367,7 +368,7 @@ export function computeRioAgoraWindowMetrics(
 
   const chartModel = buildRioAgoraChartModel(rows, {
     unconfirmedClock,
-    cadenceMs: snapshot?.cadenceMs,
+    cadenceMs: options?.measurementStepMs,
     conflicts: snapshot?.conflicts,
   });
 
@@ -402,6 +403,7 @@ export function buildRioAgoraChartModel(
   rows: readonly AnaStage[],
   options: {
     unconfirmedClock: boolean;
+    /** Sampling interval inferred from measurements, never the collector schedule. */
     cadenceMs?: number;
     conflicts?: readonly AnaTimestampConflict[];
   },
@@ -410,7 +412,7 @@ export function buildRioAgoraChartModel(
     typeof options.cadenceMs === "number" &&
     Number.isFinite(options.cadenceMs) &&
     options.cadenceMs > 0
-      ? Math.max(CHART_GAP_THRESHOLD_MS, options.cadenceMs * 2)
+      ? options.cadenceMs
       : CHART_GAP_THRESHOLD_MS;
 
   const parsedRows = rows

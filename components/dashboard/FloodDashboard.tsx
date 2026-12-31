@@ -148,11 +148,11 @@ function resolveMapBadgeText(
 }
 
 const NAV_ITEMS = [
-  { id: "mapa", label: "Mapa e cenários" },
-  { id: "historico", label: "Histórico" },
-  { id: "monitoramento", label: "Monitoramento" },
-  { id: "fontes", label: "Dados e fontes" },
-  { id: "sobre", label: "Sobre e metodologia" },
+  { id: "mapa", label: "Mapa e cenários", short: "Mapa", icon: "M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6 2V5" },
+  { id: "historico", label: "Histórico", short: "Histórico", icon: "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2" },
+  { id: "monitoramento", label: "Monitoramento", short: "Monitor", icon: "M2 13h5l3-9 4 16 3-9 2 2h3" },
+  { id: "fontes", label: "Dados e fontes", short: "Fontes", icon: "M3 6a9 3 0 0 0 18 0 9 3 0 0 0-18 0v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0" },
+  { id: "sobre", label: "Sobre e metodologia", short: "Sobre", icon: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M12 11v5m0-9v.5" },
 ] as const;
 
 type PlatformSection = (typeof NAV_ITEMS)[number]["id"];
@@ -638,10 +638,18 @@ export function FloodDashboard({
             <a
               key={item.id}
               href={`#${item.id}`}
+              aria-label={item.label}
               className={`nav-btn ${activeSection === item.id ? "active" : ""}`}
               aria-current={activeSection === item.id ? "page" : undefined}
             >
-              {item.label}
+              <span className="nav-full">{item.label}</span>
+              <span className="nav-short" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d={item.icon} />
+                </svg>
+                {item.short}
+              </span>
             </a>
           ))}
         </nav>
